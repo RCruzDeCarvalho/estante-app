@@ -96,8 +96,11 @@ object Goodreads {
             val rating = v(cRating).toDoubleOrNull()?.toInt() ?: 0
             val finished = grDate(v(cRead))
             val addedDate = grDate(v(cAdded))
+            // O Goodreads não exporta a data de início. Para os que estão a ser lidos,
+            // a melhor aproximação é a data em que foram postos na estante.
+            val started = if (status == St.READING) addedDate else ""
             val grState = RState(
-                status = status, rating = rating, finished = finished,
+                status = status, rating = rating, finished = finished, started = started,
                 readCount = v(cCount).toIntOrNull() ?: 0,
                 review = v(cReview).replace("<br/>", "\n").replace("<br />", "\n"),
                 updated = now
@@ -123,6 +126,7 @@ object Goodreads {
                     status = if (St.rank(status) > St.rank(cur.status)) status else cur.status.ifBlank { status },
                     rating = if (cur.rating == 0) rating else cur.rating,
                     finished = cur.finished.ifBlank { finished },
+                    started = cur.started.ifBlank { started },
                     readCount = maxOf(cur.readCount, grState.readCount),
                     review = cur.review.ifBlank { grState.review },
                     updated = if (cur == RState()) now else cur.updated

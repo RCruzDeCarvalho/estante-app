@@ -393,6 +393,8 @@ object Ebooks {
             .replace(Regex("\\s+"), " ").trim()
         val parts = s.split(" - ")
         if (parts.size < 2) return s to ""
+        // "Conversas com Deus - Livro 1": a segunda parte é o volume, não o título
+        if (parts.size == 2 && Regex("""(?i)^(livro|book|vol\.?|volume|parte|tomo)\s*\d+$""").matches(parts[1].trim())) return s to ""
         val author = parts[0].trim()
         var title = parts.drop(1).joinToString(" - ").trim()
         title = title.replace(Regex("""^Book \d+\s*-\s*""", RegexOption.IGNORE_CASE), "")

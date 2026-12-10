@@ -78,6 +78,9 @@ data class Book(
     val quotes: List<Quote> = emptyList(),
     val loan: Loan? = null,
     val files: List<EFile> = emptyList(),
+    val category: String = "",
+    val tags: List<String> = emptyList(),     // hashtags, sem o #
+    val catManual: Boolean = false,           // mudada à mão: a arrumação automática não lhe mexe
     val states: Map<String, RState> = emptyMap(),   // leitor -> estado
     val updated: Long = 0L,
     val deleted: Boolean = false
@@ -134,7 +137,8 @@ object Json {
             .put("shelves", JSONArray(b.shelves)).put("goodreadsId", b.goodreadsId)
             .put("added", b.added).put("notes", b.notes).put("quotes", q)
             .put("loan", b.loan?.let { JSONObject().put("to", it.to).put("since", it.since) } ?: JSONObject.NULL)
-            .put("files", fs).put("states", st).put("updated", b.updated).put("deleted", b.deleted)
+            .put("files", fs).put("category", b.category).put("tags", JSONArray(b.tags)).put("catManual", b.catManual)
+            .put("states", st).put("updated", b.updated).put("deleted", b.deleted)
     }
 
     fun book(o: JSONObject): Book {
@@ -155,6 +159,8 @@ object Json {
             format = o.optString("format", Fmt.PAPER), owned = o.optBoolean("owned", true),
             location = o.optString("location"), shelves = sh, goodreadsId = o.optString("goodreadsId"),
             added = o.optString("added"), notes = o.optString("notes"), quotes = qs, loan = loan, files = fs,
+            category = o.optString("category"), catManual = o.optBoolean("catManual"),
+            tags = o.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             states = st, updated = o.optLong("updated"), deleted = o.optBoolean("deleted")
         )
     }

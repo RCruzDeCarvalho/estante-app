@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -256,6 +258,8 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                 }
 
                 if (b.files.isNotEmpty()) EbookBlock(b, s, onRead)
+
+                CategoryBlock(b)
 
                 // Em casa
                 SectionTitle("Em casa")
@@ -539,4 +543,52 @@ private fun EbookBlock(b: Book, s: RState, onRead: (EFile) -> Unit) {
         "No Drive: " + b.files.joinToString(" · ") { it.ext.uppercase() + " " + megas(it.size) },
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 4.dp)
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryBlock(b: Book) {
+    var menu by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    SectionTitle("Categoria e etiquetas")
+    Box {
+        OutlinedButton(onClick = { menu = true }) { Text(b.category.ifBlank { "Escolher categoria" }) }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            Classify.categories.forEach { c ->
+                DropdownMenuItem(
+                    text = { Text(c, color = if (c == b.category) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
+                    onClick = { menu = false; Library.upsert(b.copy(category = c, catManual = true)) }
+                )
+            }
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+        b.tags.forEach { t ->
+            androidx.compose.material3.InputChip(
+                selected = false, onClick = {},
+                label = { Text("#$t") },
+                trailingIcon = {
+                    Icon(androidx.compose.material.icons.Icons.Outlined.Close, "Tirar #$t",
+                        modifier = Modifier.size(16.dp).clickable { Library.upsert(b.copy(tags = b.tags - t, catManual = true)) })
+                }
+            )
+        }
+        androidx.compose.material3.AssistChip(onClick = { adding = true }, label = { Text("+ etiqueta") })
+    }
+    if (adding) {
+        var v by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text("Nova etiqueta") },
+            text = { OutlinedTextField(v, { v = it.removePrefix("#") }, prefix = { Text("#") }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = v.isNotBlank(), onClick = {
+                    val t = v.trim().lowercase().replace(Regex("\\s+"), "")
+                    if (t.isNotBlank()) Library.upsert(b.copy(tags = (b.tags + t).distinct(), catManual = true))
+                    adding = false
+                }) { Text("Juntar") }
+            },
+            dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancelar") } }
+        )
+    }
 }

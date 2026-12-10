@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import java.text.Normalizer
 
 private enum class Filter(val label: String) {
-    ALL("Todos"), TO_READ("Por ler"), READING("A ler"), READ("Lidos"), LENT("Emprestados"), DIGITAL("No Drive"), OTHER("Lidos pela outra pessoa")
+    ALL("Todos"), TO_READ("Por ler"), READING("A ler"), READ("Lidos"), LENT("Emprestados"), OTHER("Lidos pela outra pessoa")
 }
 
 private enum class Sort(val label: String) {
@@ -64,15 +64,31 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var sort by rememberSaveable { mutableStateOf(Sort.RECENT) }
-    var paperOnly by rememberSaveable { mutableStateOf(false) }
+    var formatF by rememberSaveable { mutableStateOf("") }   // "", "papel" ou "digital"
+    var category by rememberSaveable { mutableStateOf("") }
     var sortMenu by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
 
-    val shown = remember(books, query, filter, sort, paperOnly, r) {
+    val shown = remember(books, query, filter, sort, formatF, category, r) {
         val q = fold(query.trim())
+        val tagQ = q.startsWith("#")
         books.asSequence()
-            .filter { b -> q.isBlank() || fold(b.title).contains(q) || fold(b.author).contains(q) || b.isbn13 == q || fold(b.location).contains(q) }
-            .filter { b -> !paperOnly || (b.format == Fmt.PAPER && b.owned) }
+            .filter { b ->
+                when {
+                    q.isBlank() -> true
+                    tagQ -> b.tags.any { fold(it).startsWith(q.drop(1)) }
+                    else -> fold(b.title).contains(q) || fold(b.author).contains(q) || b.isbn13 == q || fold(b.location).contains(q) ||
+                        b.tags.any { fold(it) == q }
+                }
+            }
+            .filter { b ->
+                when (formatF) {
+                    "papel" -> b.format == Fmt.PAPER && b.owned
+                    "digital" -> b.format != Fmt.PAPER || b.files.isNotEmpty()
+                    else -> true
+                }
+            }
+            .filter { b -> category.isBlank() || b.category == category }
             .filter { b ->
                 val s = b.state(r.me).status
                 when (filter) {
@@ -81,7 +97,6 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                     Filter.READING -> s == St.READING
                     Filter.READ -> s == St.READ
                     Filter.LENT -> b.loan != null
-                    Filter.DIGITAL -> b.files.isNotEmpty()
                     Filter.OTHER -> b.state(r.other).status == St.READ
                 }
             }
@@ -126,7 +141,7 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                     }
                     OutlinedTextField(
                         value = query, onValueChange = { query = it },
-                        placeholder = { Text("Título, autor, ISBN ou sítio") },
+                        placeholder = { Text("Título, autor, sítio ou #etiqueta") },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "Limpar") } },
                         singleLine = true, shape = RoundedCornerShape(14.dp),
@@ -143,11 +158,34 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                     modifier = Modifier.padding(vertical = 12.dp)
                 ) {
                     item {
-                        FilterChip(selected = paperOnly, onClick = { paperOnly = !paperOnly }, label = { Text("Só em papel") })
+                        FilterChip(selected = formatF == "papel", onClick = { formatF = if (formatF == "papel") "" else "papel" }, label = { Text("Só em papel") })
+                    }
+                    item {
+                        FilterChip(selected = formatF == "digital", onClick = { formatF = if (formatF == "digital") "" else "digital" }, label = { Text("Só digitais") })
                     }
                     items(Filter.entries.toList()) { f ->
                         val label = if (f == Filter.OTHER) "Lidos por ${r.otherName}" else f.label
                         FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(label) })
+                    }
+                }
+            }
+            item {
+                val counts = books.groupingBy { it.category.ifBlank { "Outros" } }.eachCount().entries.sortedByDescending { it.value }
+                if (counts.size > 1) LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    item {
+                        androidx.compose.material3.SuggestionChip(onClick = { category = "" },
+                            label = { Text("Todas as categorias") },
+                            colors = androidx.compose.material3.SuggestionChipDefaults.suggestionChipColors(
+                                containerColor = if (category.isBlank()) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background))
+                    }
+                    items(counts.toList()) { (c, n) ->
+                        androidx.compose.material3.SuggestionChip(onClick = { category = if (category == c) "" else c },
+                            label = { Text("$c · $n") },
+                            colors = androidx.compose.material3.SuggestionChipDefaults.suggestionChipColors(
+                                containerColor = if (category == c) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background))
                     }
                 }
             }
@@ -190,6 +228,11 @@ fun BookRow(b: Book, onClick: () -> Unit, modifier: Modifier = Modifier, extra: 
                     else if (o.status == St.READ && s.status != St.READ) Text("${r.otherName} já leu", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (b.format != Fmt.PAPER) Text(Fmt.label(b.format), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
                 }
+                if (b.tags.isNotEmpty()) Text(
+                    b.tags.take(3).joinToString("  ") { "#$it" }, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp)
+                )
                 extra?.invoke()
             }
         }

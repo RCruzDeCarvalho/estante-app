@@ -120,6 +120,17 @@ object Lookup {
         }
     }
 
+    /** Categorias e começo da descrição no Google Books, para arrumar o livro. */
+    suspend fun details(b: Book): String? = withContext(Dispatchers.IO) {
+        val q = if (b.isbn.isNotBlank()) "isbn:${b.isbn}"
+        else "intitle:${b.title.substringBefore('(').trim()} inauthor:${b.author.substringAfterLast(' ')}"
+        val json = get("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=2") ?: return@withContext null
+        val items = runCatching { JSONObject(json).optJSONArray("items") }.getOrNull() ?: return@withContext ""
+        val v = items.optJSONObject(0)?.optJSONObject("volumeInfo") ?: return@withContext ""
+        val cats = v.optJSONArray("categories")?.let { a -> (0 until a.length()).joinToString(" ") { a.getString(it) } } ?: ""
+        "$cats ${v.optString("description").take(400)}"
+    }
+
     /** Procura só a capa de um livro que já está na estante. */
     suspend fun coverFor(b: Book): String? = withContext(Dispatchers.IO) {
         val q = if (b.isbn.isNotBlank()) "isbn:${b.isbn}"

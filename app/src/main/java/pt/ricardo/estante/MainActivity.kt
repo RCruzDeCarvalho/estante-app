@@ -94,6 +94,11 @@ fun App() {
     val toast: (String) -> Unit = { msg -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) } }
     val reduced = rememberReducedMotion()
 
+    // Livros novos (importados, do Drive ou acrescentados à mão) ganham categoria e hashtags
+    androidx.compose.runtime.LaunchedEffect(all.size) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Classify.classifyMissing() }
+    }
+
     BackHandler(enabled = open != null && reading == null) { open = null }
     BackHandler(enabled = reading != null) { reading = null }
     val openReader: (String, EFile) -> Unit = { bookId, f -> reading = "$bookId|${f.id}" }

@@ -57,6 +57,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
     var refresh by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf<String?>(null) }
     var coverProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var classifying by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<String?>(null) }
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -190,12 +191,56 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             OutlinedButton(onClick = { exporter.launch("estante-${r.me}-${today()}.csv") }) { Text("Exportar CSV") }
         }
 
+        // Categorias
+        SectionTitle("Categorias e etiquetas")
+        val others = books.count { it.category == "Outros" && !it.catManual }
+        Text(
+            "Os livros são arrumados sozinhos pelo autor e pelo título. Os que mudares à mão ficam como os deixaste." +
+                if (others > 0) " Há $others em Outros. Posso procurá-los no Google Books para os arrumar melhor." else "",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        coverProgress?.takeIf { classifying }?.let { (done, total) ->
+            LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+        }
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (others > 0) OutlinedButton(enabled = coverProgress == null, onClick = {
+                classifying = true
+                scope.launch {
+                    val todo = Library.all.value.filter { !it.deleted && it.category == "Outros" && !it.catManual }
+                    var moved = 0
+                    todo.forEachIndexed { i, b ->
+                        coverProgress = i to todo.size
+                        val extra = Lookup.details(b)
+                        if (!extra.isNullOrBlank()) {
+                            val res = Classify.classify(b, extra)
+                            Library.get(b.id)?.let { cur ->
+                                if (res.category != "Outros") moved++
+                                Library.upsert(cur.copy(category = res.category, tags = (cur.tags + res.tags).distinct().take(5)))
+                            }
+                        }
+                        delay(250)
+                    }
+                    coverProgress = null; classifying = false
+                    toast("Arrumei $moved de ${todo.size}")
+                }
+            }) { Text("Arrumar os de Outros") }
+            TextButton(onClick = {
+                scope.launch {
+                    withContext(Dispatchers.Default) {
+                        Library.replaceAll(Library.all.value.map { if (it.catManual) it else it.copy(category = "", tags = emptyList()) })
+                        Classify.classifyMissing()
+                    }
+                    toast("Arrumação refeita")
+                }
+            }) { Text("Refazer tudo") }
+        }
+
         // Capas
         SectionTitle("Capas")
         val missing = books.count { it.cover.isBlank() }
         Text("$missing livros usam a capa do Open Library ou uma capa desenhada. Posso procurar capas no Google Books para eles.",
             style = MaterialTheme.typography.bodyMedium)
-        coverProgress?.let { (done, total) ->
+        coverProgress?.takeIf { !classifying }?.let { (done, total) ->
             LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
             Text("$done de $total", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         }

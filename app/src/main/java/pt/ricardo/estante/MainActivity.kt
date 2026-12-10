@@ -1,0 +1,158 @@
+package pt.ricardo.estante
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.LocalLibrary
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
+/** Quem está a usar este telemóvel e como se chamam os dois leitores. */
+data class Readers(val me: String, val other: String, val meName: String, val otherName: String)
+
+val LocalReaders = staticCompositionLocalOf { Readers("ricardo", "leonor", "Ricardo", "Leonor") }
+val LocalToast = staticCompositionLocalOf<(String) -> Unit> { {} }
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Library.load(this)
+        enableEdgeToEdge()
+        setContent { EstanteTheme { App() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { Sync.run(applicationContext) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        lifecycleScope.launch { Sync.run(applicationContext) }
+    }
+}
+
+private enum class Tab(val label: String) { SHELF("Estante"), READING("A ler"), NUMBERS("Números"), MORE("Mais") }
+
+@Composable
+fun App() {
+    val ctx = LocalContext.current
+    val prefs = remember { Prefs(ctx) }
+    var readerVersion by remember { mutableIntStateOf(0) }
+    val readers = remember(readerVersion) {
+        Readers(prefs.reader, prefs.otherReader, prefs.readerName(prefs.reader), prefs.readerName(prefs.otherReader))
+    }
+    val all by Library.all.collectAsState()
+    val books = remember(all) { all.filter { !it.deleted } }
+    var tab by rememberSaveable { mutableStateOf(Tab.SHELF) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    val snack = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val toast: (String) -> Unit = { msg -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) } }
+    val reduced = rememberReducedMotion()
+
+    BackHandler(enabled = open != null) { open = null }
+
+    CompositionLocalProvider(LocalReaders provides readers, LocalToast provides toast) {
+        Box(Modifier.fillMaxSize()) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                bottomBar = {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Tab.entries.forEach { t ->
+                            NavigationBarItem(
+                                selected = tab == t, onClick = { tab = t },
+                                icon = {
+                                    Icon(
+                                        when (t) {
+                                            Tab.SHELF -> Icons.Outlined.LocalLibrary
+                                            Tab.READING -> Icons.Outlined.AutoStories
+                                            Tab.NUMBERS -> Icons.Outlined.Insights
+                                            Tab.MORE -> Icons.Outlined.Tune
+                                        }, null
+                                    )
+                                },
+                                label = { Text(t.label) }
+                            )
+                        }
+                    }
+                }
+            ) { pad ->
+                // Trocar de separador acontece muitas vezes: só um fade curto
+                AnimatedContent(
+                    targetState = tab, label = "tab",
+                    transitionSpec = { fadeIn(tween(if (reduced) 0 else 140)) togetherWith fadeOut(tween(if (reduced) 0 else 90)) },
+                    modifier = Modifier.padding(pad)
+                ) { t ->
+                    when (t) {
+                        Tab.SHELF -> LibraryScreen(books, onOpen = { open = it }, onAdd = { adding = true })
+                        Tab.READING -> ReadingScreen(books, onOpen = { open = it })
+                        Tab.NUMBERS -> StatsScreen(books, onOpen = { open = it })
+                        Tab.MORE -> MoreScreen(books, prefs, onOpen = { open = it }, onReadersChanged = { readerVersion++ })
+                    }
+                }
+            }
+
+            // Ficha do livro: entra da direita, como uma página que se vira
+            AnimatedVisibility(
+                visible = open != null,
+                enter = if (reduced) fadeIn(tween(0)) else slideInHorizontally(tween(300, easing = Ease.Enter)) { it / 3 } + fadeIn(tween(200)),
+                exit = if (reduced) fadeOut(tween(0)) else slideOutHorizontally(tween(180, easing = Ease.Exit)) { it / 4 } + fadeOut(tween(150))
+            ) {
+                val id = remember { mutableStateOf(open) }
+                if (open != null) id.value = open
+                id.value?.let { BookScreen(it, onClose = { open = null }) }
+            }
+
+            if (adding) AddBookSheet(
+                onDismiss = { adding = false },
+                onAdded = { adding = false; open = it }
+            )
+
+            // Por cima de tudo, para as mensagens também aparecerem na ficha do livro
+            SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (open == null) 80.dp else 8.dp))
+        }
+    }
+}

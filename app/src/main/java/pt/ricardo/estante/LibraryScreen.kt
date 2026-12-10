@@ -1,0 +1,196 @@
+package pt.ricardo.estante
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.text.Normalizer
+
+private enum class Filter(val label: String) {
+    ALL("Todos"), TO_READ("Por ler"), READING("A ler"), READ("Lidos"), LENT("Emprestados"), OTHER("Lidos pela outra pessoa")
+}
+
+private enum class Sort(val label: String) {
+    RECENT("Acrescentados há menos tempo"), TITLE("Título"), AUTHOR("Autor"),
+    WAITING("À espera há mais tempo"), RATING("Nota"), FINISHED("Lidos há menos tempo")
+}
+
+private fun fold(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit) {
+    val r = LocalReaders.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
+    var sort by rememberSaveable { mutableStateOf(Sort.RECENT) }
+    var paperOnly by rememberSaveable { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
+
+    val shown = remember(books, query, filter, sort, paperOnly, r) {
+        val q = fold(query.trim())
+        books.asSequence()
+            .filter { b -> q.isBlank() || fold(b.title).contains(q) || fold(b.author).contains(q) || b.isbn13 == q || fold(b.location).contains(q) }
+            .filter { b -> !paperOnly || (b.format == Fmt.PAPER && b.owned) }
+            .filter { b ->
+                val s = b.state(r.me).status
+                when (filter) {
+                    Filter.ALL -> true
+                    Filter.TO_READ -> s == St.TO_READ
+                    Filter.READING -> s == St.READING
+                    Filter.READ -> s == St.READ
+                    Filter.LENT -> b.loan != null
+                    Filter.OTHER -> b.state(r.other).status == St.READ
+                }
+            }
+            .let { seq ->
+                when (sort) {
+                    Sort.RECENT -> seq.sortedByDescending { it.added }
+                    Sort.TITLE -> seq.sortedBy { fold(it.title) }
+                    Sort.AUTHOR -> seq.sortedBy { fold(it.author.substringAfterLast(' ')) }
+                    Sort.WAITING -> seq.sortedBy { if (it.state(r.me).status == St.TO_READ) it.added.ifBlank { "9" } else "9999" }
+                    Sort.RATING -> seq.sortedByDescending { it.state(r.me).rating }
+                    Sort.FINISHED -> seq.sortedByDescending { it.state(r.me).finished }
+                }
+            }
+            .toList()
+    }
+    val expanded by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(state = list, contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
+            item {
+                Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Estante", style = MaterialTheme.typography.headlineLarge)
+                            val paper = books.count { it.owned && it.format == Fmt.PAPER }
+                            Text(
+                                "${books.size} livros, $paper em papel cá em casa",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.Outlined.SwapVert, "Ordenar") }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                Sort.entries.forEach { s ->
+                                    DropdownMenuItem(
+                                        text = { Text(s.label, color = if (s == sort) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
+                                        onClick = { sort = s; sortMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it },
+                        placeholder = { Text("Título, autor, ISBN ou sítio") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "Limpar") } },
+                        singleLine = true, shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp, end = 8.dp)
+                    )
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(vertical = 12.dp)
+                ) {
+                    item {
+                        FilterChip(selected = paperOnly, onClick = { paperOnly = !paperOnly }, label = { Text("Só em papel") })
+                    }
+                    items(Filter.entries.toList()) { f ->
+                        val label = if (f == Filter.OTHER) "Lidos por ${r.otherName}" else f.label
+                        FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(label) })
+                    }
+                }
+            }
+            if (shown.isEmpty()) item {
+                if (books.isEmpty()) EmptyNote(
+                    "A estante está vazia",
+                    "Carrega em Acrescentar para ler o código de barras de um livro, ou importa a tua biblioteca do Goodreads em Mais."
+                ) else EmptyNote("Nada por aqui", "Nenhum livro corresponde a esta procura.")
+            }
+            items(shown, key = { it.id }) { b ->
+                BookRow(b, onClick = { onOpen(b.id) }, modifier = Modifier.animateItem())
+            }
+        }
+        ExtendedFloatingActionButton(
+            onClick = onAdd, expanded = expanded,
+            icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Acrescentar") },
+            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)
+        )
+    }
+}
+
+@Composable
+fun BookRow(b: Book, onClick: () -> Unit, modifier: Modifier = Modifier, extra: (@Composable () -> Unit)? = null) {
+    val r = LocalReaders.current
+    val s = b.state(r.me)
+    val o = b.state(r.other)
+    androidx.compose.material3.Surface(onClick = onClick, color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(b, 48.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(b.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(b.author, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusPill(s.status)
+                    if (s.rating > 0) Stars(s.rating, 12.dp)
+                    if (b.loan != null) Text("Com ${b.loan.to}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
+                    else if (o.status == St.READ && s.status != St.READ) Text("${r.otherName} já leu", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (b.format != Fmt.PAPER) Text(Fmt.label(b.format), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
+                }
+                extra?.invoke()
+            }
+        }
+    }
+}

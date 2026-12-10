@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Estante</string>
+    <color name="ic_bg">#2F4A3A</color>
+    <style name="Theme.Estante" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F1E6</item>
+        <item name="android:statusBarColor">#F7F1E6</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

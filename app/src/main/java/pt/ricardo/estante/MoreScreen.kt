@@ -1,0 +1,245 @@
+package pt.ricardo.estante
+
+import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+@Composable
+fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onReadersChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    val r = LocalReaders.current
+    val toast = LocalToast.current
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var coverProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = "A importar…"
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val text = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+                text?.let { Goodreads.import(it, r.me, prefs.ownedShelf) }
+            }
+            busy = null
+            if (res == null) toast("Este ficheiro não parece ser uma exportação do Goodreads")
+            else {
+                prefs.lastImport = System.currentTimeMillis(); refresh++
+                toast("${res.total} livros lidos: ${res.added} novos, ${res.updated} actualizados")
+                Sync.run(ctx)
+            }
+        }
+    }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(Goodreads.export(r.me, prefs.ownedShelf).toByteArray()) }
+                }.isSuccess
+            }
+            toast(if (ok) "Exportado. No Goodreads vai a My Books › Import and export." else "Não consegui escrever o ficheiro")
+        }
+    }
+    fun afterPick(uri: android.net.Uri?) {
+        if (uri == null) return
+        Sync.attach(ctx, uri)
+        busy = "A sincronizar…"
+        scope.launch {
+            val out = Sync.run(ctx)
+            busy = null; refresh++
+            toast(when (out) {
+                is Sync.Out.Ok -> "Ligado. ${out.books} livros sincronizados."
+                is Sync.Out.Fail -> out.why
+                Sync.Out.NoFile -> "Nenhum ficheiro escolhido"
+            })
+        }
+    }
+    val createSync = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { afterPick(it) }
+    val openSync = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { afterPick(it) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Text("Mais", style = MaterialTheme.typography.headlineLarge)
+
+        // Quem lê
+        SectionTitle("Neste telemóvel lê")
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf("ricardo", "leonor").forEachIndexed { i, id ->
+                SegmentedButton(
+                    selected = r.me == id, onClick = { prefs.reader = id; onReadersChanged() },
+                    shape = SegmentedButtonDefaults.itemShape(i, 2), label = { Text(prefs.readerName(id)) }
+                )
+            }
+        }
+        TextButton(onClick = { renaming = r.me }) { Text("Mudar o nome de ${r.meName}") }
+
+        // Emprestados
+        val lent = books.filter { it.loan != null }.sortedBy { it.loan!!.since }
+        SectionTitle("Emprestados")
+        if (lent.isEmpty()) Text("Todos os livros estão em casa.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        lent.forEach { b ->
+            val days = parseDay(b.loan!!.since)?.let { ChronoUnit.DAYS.between(it, LocalDate.now()) } ?: 0
+            BookRow(b, onClick = { onOpen(b.id) }) {
+                Text("Com ${b.loan.to} há $days dias", style = MaterialTheme.typography.labelMedium,
+                    color = if (days > 60) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        // Sincronização
+        SectionTitle("Partilhar com ${r.otherName} e cópia de segurança")
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                key(refresh) {
+                    val linked = prefs.syncUri != null
+                    Text(
+                        if (!linked) "Os dois telemóveis ficam iguais através de um ficheiro no Google Drive. Cria o ficheiro num telemóvel e, no outro, escolhe esse mesmo ficheiro."
+                        else "Ligado a um ficheiro. Sincroniza sozinho ao abrir e ao sair da app.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (linked) {
+                        val last = prefs.lastSync
+                        Text(
+                            if (last == 0L) "Ainda não sincronizou" else "Última vez " + DateUtils.getRelativeTimeSpanString(last).toString().lowercase(),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)
+                        )
+                        prefs.syncError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
+                    }
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (linked) Button(onClick = { afterPick(prefs.syncUri?.let { android.net.Uri.parse(it) }) }) { Text("Sincronizar agora") }
+                        else Button(onClick = { createSync.launch("estante.json") }) { Text("Criar ficheiro") }
+                        OutlinedButton(onClick = { openSync.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }) {
+                            Text(if (linked) "Mudar" else "Escolher existente")
+                        }
+                    }
+                    if (!linked) Text(
+                        "Dica: depois de criar, partilha o ficheiro com ${r.otherName} no Drive (com permissão para editar) e ${if (r.otherName.endsWith("a")) "ela" else "ele"} pode fazer \"Adicionar atalho ao Meu disco\" para o encontrar mais facilmente.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp)
+                    )
+                }
+            }
+        }
+
+        // Goodreads
+        SectionTitle("Goodreads")
+        Text(
+            "Importa a exportação do Goodreads (My Books › Import and export › Export Library) para ${r.meName}. Podes repetir sempre que quiseres. Não duplica livros e não desfaz o que marcaste aqui.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        key(refresh) {
+            if (prefs.lastImport > 0) Text("Última importação " + DateUtils.getRelativeTimeSpanString(prefs.lastImport).toString().lowercase(),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
+        var shelf by remember { mutableStateOf(prefs.ownedShelf) }
+        OutlinedTextField(
+            shelf, { shelf = it.trim(); prefs.ownedShelf = it.trim() }, singleLine = true,
+            label = { Text("Estante do Goodreads com os livros que tens") }, shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+        )
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { importer.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "application/octet-stream", "*/*")) }) { Text("Importar CSV") }
+            OutlinedButton(onClick = { exporter.launch("estante-${r.me}-${today()}.csv") }) { Text("Exportar CSV") }
+        }
+
+        // Capas
+        SectionTitle("Capas")
+        val missing = books.count { it.cover.isBlank() }
+        Text("$missing livros usam a capa do Open Library ou uma capa desenhada. Posso procurar capas no Google Books para eles.",
+            style = MaterialTheme.typography.bodyMedium)
+        coverProgress?.let { (done, total) ->
+            LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            Text("$done de $total", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+        }
+        OutlinedButton(
+            enabled = coverProgress == null && missing > 0,
+            onClick = {
+                scope.launch {
+                    val todo = Library.all.value.filter { !it.deleted && it.cover.isBlank() }
+                    var found = 0
+                    todo.forEachIndexed { i, b ->
+                        coverProgress = i to todo.size
+                        Lookup.coverFor(b)?.let { url -> Library.get(b.id)?.let { Library.upsert(it.copy(cover = url)); found++ } }
+                        delay(250)
+                    }
+                    coverProgress = null
+                    toast("Encontrei $found capas")
+                }
+            },
+            modifier = Modifier.padding(top = 10.dp)
+        ) { Text("Procurar capas") }
+
+        HorizontalDivider(Modifier.padding(top = 28.dp, bottom = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        Text("Estante ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.height(24.dp))
+    }
+
+    busy?.let { msg ->
+        AlertDialog(onDismissRequest = {}, confirmButton = {}, text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(16.dp)); Text(msg)
+            }
+        })
+    }
+
+    renaming?.let { id ->
+        var name by remember { mutableStateOf(prefs.readerName(id)) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Nome") },
+            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank(), onClick = { prefs.setReaderName(id, name.trim()); onReadersChanged(); renaming = null }) { Text("Guardar") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancelar") } }
+        )
+    }
+}
+
+@Composable
+private fun key(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }

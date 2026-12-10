@@ -1,0 +1,130 @@
+package pt.ricardo.estante
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/** Dados de um livro encontrados na internet (Google Books ou Open Library). */
+data class Found(
+    val title: String,
+    val author: String,
+    val isbn13: String = "",
+    val isbn10: String = "",
+    val pages: Int = 0,
+    val year: Int = 0,
+    val publisher: String = "",
+    val cover: String = ""
+) {
+    fun toBook() = Book(
+        title = title, author = author, isbn13 = isbn13, isbn10 = isbn10, pages = pages,
+        year = year, publisher = publisher, cover = cover, added = today()
+    )
+}
+
+object Lookup {
+    private fun get(url: String): String? = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 10_000; c.readTimeout = 15_000
+        c.setRequestProperty("User-Agent", "Estante/0.1 (app pessoal)")
+        if (c.responseCode in 200..299) c.inputStream.bufferedReader().readText() else null
+    } catch (_: Exception) { null }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    private fun yearOf(s: String) = Regex("\\d{4}").find(s)?.value?.toIntOrNull() ?: 0
+
+    /** Limpa o ISBN lido do código de barras (EAN-13 de livros começa por 978 ou 979). */
+    fun cleanIsbn(raw: String) = raw.filter { it.isDigit() || it == 'X' || it == 'x' }.uppercase()
+
+    fun isIsbn(raw: String): Boolean {
+        val s = cleanIsbn(raw)
+        return (s.length == 13 && (s.startsWith("978") || s.startsWith("979"))) || s.length == 10
+    }
+
+    private fun googleItems(json: String?): List<Found> {
+        val o = json?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return emptyList()
+        val items = o.optJSONArray("items") ?: return emptyList()
+        return (0 until items.length()).mapNotNull { i ->
+            val v = items.getJSONObject(i).optJSONObject("volumeInfo") ?: return@mapNotNull null
+            val title = listOf(v.optString("title"), v.optString("subtitle")).filter { it.isNotBlank() }
+                .let { if (it.size > 1 && it[0].length < 30) "${it[0]}: ${it[1]}" else it.firstOrNull() ?: "" }
+            if (title.isBlank()) return@mapNotNull null
+            val authors = v.optJSONArray("authors")?.let { a -> (0 until a.length()).joinToString(", ") { a.getString(it) } } ?: ""
+            var i13 = ""; var i10 = ""
+            v.optJSONArray("industryIdentifiers")?.let { a ->
+                for (k in 0 until a.length()) {
+                    val id = a.getJSONObject(k)
+                    when (id.optString("type")) {
+                        "ISBN_13" -> i13 = id.optString("identifier")
+                        "ISBN_10" -> i10 = id.optString("identifier")
+                    }
+                }
+            }
+            val cover = v.optJSONObject("imageLinks")?.let { it.optString("thumbnail").ifBlank { it.optString("smallThumbnail") } }
+                ?.replace("http://", "https://")?.replace("&edge=curl", "") ?: ""
+            Found(title, authors, i13, i10, v.optInt("pageCount"), yearOf(v.optString("publishedDate")), v.optString("publisher"), cover)
+        }
+    }
+
+    private fun openLibraryIsbn(isbn: String): Found? {
+        val json = get("https://openlibrary.org/api/books?bibkeys=ISBN:$isbn&format=json&jscmd=data") ?: return null
+        val o = runCatching { JSONObject(json).optJSONObject("ISBN:$isbn") }.getOrNull() ?: return null
+        val authors = o.optJSONArray("authors")?.let { a -> (0 until a.length()).joinToString(", ") { a.getJSONObject(it).optString("name") } } ?: ""
+        val pub = o.optJSONArray("publishers")?.optJSONObject(0)?.optString("name") ?: ""
+        val cover = o.optJSONObject("cover")?.optString("medium") ?: ""
+        return Found(
+            o.optString("title"), authors,
+            isbn13 = if (isbn.length == 13) isbn else "", isbn10 = if (isbn.length == 10) isbn else "",
+            pages = o.optInt("number_of_pages"), year = yearOf(o.optString("publish_date")),
+            publisher = pub, cover = cover
+        )
+    }
+
+    suspend fun byIsbn(raw: String): Found? = withContext(Dispatchers.IO) {
+        val isbn = cleanIsbn(raw)
+        val g = googleItems(get("https://www.googleapis.com/books/v1/volumes?q=isbn:$isbn")).firstOrNull()
+        val ol = if (g == null || g.cover.isBlank() || g.pages == 0) openLibraryIsbn(isbn) else null
+        when {
+            g == null -> ol
+            ol == null -> g.copy(isbn13 = g.isbn13.ifBlank { if (isbn.length == 13) isbn else "" })
+            else -> g.copy(
+                cover = g.cover.ifBlank { ol.cover },
+                pages = if (g.pages == 0) ol.pages else g.pages,
+                isbn13 = g.isbn13.ifBlank { ol.isbn13 }
+            )
+        }
+    }
+
+    suspend fun search(query: String): List<Found> = withContext(Dispatchers.IO) {
+        val g = googleItems(get("https://www.googleapis.com/books/v1/volumes?q=${enc(query)}&maxResults=15"))
+        if (g.isNotEmpty()) return@withContext g
+        val json = get("https://openlibrary.org/search.json?q=${enc(query)}&limit=15&fields=title,author_name,isbn,number_of_pages_median,cover_i,first_publish_year,publisher")
+            ?: return@withContext emptyList()
+        val docs = runCatching { JSONObject(json).getJSONArray("docs") }.getOrNull() ?: return@withContext emptyList()
+        (0 until docs.length()).map { docs.getJSONObject(it) }.map { d ->
+            val isbns = d.optJSONArray("isbn")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+            val coverId = d.optInt("cover_i")
+            Found(
+                d.optString("title"),
+                d.optJSONArray("author_name")?.optString(0) ?: "",
+                isbn13 = isbns.firstOrNull { it.length == 13 } ?: "",
+                isbn10 = isbns.firstOrNull { it.length == 10 } ?: "",
+                pages = d.optInt("number_of_pages_median"),
+                year = d.optInt("first_publish_year"),
+                publisher = d.optJSONArray("publisher")?.optString(0) ?: "",
+                cover = if (coverId > 0) "https://covers.openlibrary.org/b/id/$coverId-M.jpg" else ""
+            )
+        }
+    }
+
+    /** Procura só a capa de um livro que já está na estante. */
+    suspend fun coverFor(b: Book): String? = withContext(Dispatchers.IO) {
+        val q = if (b.isbn.isNotBlank()) "isbn:${b.isbn}"
+        else "intitle:${b.title.substringBefore('(').trim()} inauthor:${b.author.substringAfterLast(' ')}"
+        googleItems(get("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=3"))
+            .firstOrNull { it.cover.isNotBlank() }?.cover
+    }
+}

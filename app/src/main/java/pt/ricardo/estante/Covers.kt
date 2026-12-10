@@ -8,27 +8,53 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import kotlin.coroutines.coroutineContext
 
 /**
- * Vai buscar capas e categorias em segundo plano, devagar para não abusar do Google Books.
- *
- * Guarda num ficheiro quando procurou cada livro, para não voltar a percorrer tudo cada vez que a app abre:
- * um livro procurado com resposta do Google não volta a ser procurado sozinho; um procurado só no
- * Open Library (porque o Google estava em pausa) volta a ser tentado passado um dia.
+ * Regras comuns às procuras na internet: o Google Books é partilhado pelas duas
+ * (capas e categorias), por isso a pausa e o ritmo dos pedidos são os mesmos para ambas.
  */
-object Covers {
+object Net {
+    @Volatile var googlePauseUntil = 0L
+    private val lock = Mutex()
+    private var last = 0L
+
+    val googleOn get() = System.currentTimeMillis() > googlePauseUntil
+
+    /** Espera pela vez, para as duas procuras juntas não passarem de um pedido por segundo e pouco. */
+    suspend fun turn() = lock.withLock {
+        val gap = (if (googleOn) 1300L else 600L) - (System.currentTimeMillis() - last)
+        if (gap > 0) delay(gap)
+        last = System.currentTimeMillis()
+    }
+
+    /** Procura com pausa automática do Google quando ele pede calma. null = sem internet. */
+    suspend fun enrich(b: Book, status: MutableStateFlow<String>): Lookup.Enriched? {
+        turn()
+        val useGoogle = googleOn
+        val e = try { Lookup.enrich(b, useGoogle) } catch (_: Lookup.Busy) {
+            googlePauseUntil = System.currentTimeMillis() + 30 * 60_000L
+            runCatching { Lookup.enrich(b, useGoogle = false) }.getOrNull()
+        }
+        status.value = if (googleOn) "À procura no Google Books e no Open Library"
+        else "O Google Books pediu uma pausa. Entretanto, a procurar no Open Library"
+        return e
+    }
+}
+
+/**
+ * Uma procura em segundo plano, com memória própria (ficheiro) do que já procurou:
+ * um livro procurado com resposta do Google não volta a ser procurado sozinho;
+ * um procurado só no Open Library volta a ser tentado passado um dia.
+ */
+abstract class Pass(private val fileName: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    /** Progresso: (feitos, total), ou null quando não está a trabalhar. */
     val progress = MutableStateFlow<Pair<Int, Int>?>(null)
     val status = MutableStateFlow("À procura no Google Books e no Open Library")
-    /** true quando a volta em curso é só a dos livros em Outros. */
-    val othersOnly = MutableStateFlow(false)
-    @Volatile private var googlePauseUntil = 0L
     private var job: Job? = null
-
-    // ---------- Memória das procuras ----------
 
     private data class Try(val at: Long, val google: Boolean)
     private val tries = HashMap<String, Try>()
@@ -36,8 +62,11 @@ object Covers {
 
     fun init(c: Context) {
         if (file != null) return
-        val f = File(c.applicationContext.filesDir, "procuras.tsv")
+        val f = File(c.applicationContext.filesDir, fileName)
         file = f
+        // A versão 1.7 guardava tudo num só ficheiro: as duas procuras herdam essa memória
+        val old = File(c.applicationContext.filesDir, "procuras.tsv")
+        if (!f.exists() && old.exists()) runCatching { old.copyTo(f) }
         if (f.exists()) f.readLines().forEach { l ->
             val p = l.split('\t')
             if (p.size == 3) tries[p[0]] = Try(p[1].toLongOrNull() ?: 0, p[2] == "1")
@@ -54,80 +83,68 @@ object Covers {
         return t.google || System.currentTimeMillis() - t.at < 24 * 3600_000L
     }
 
-    private fun isOther(b: Book) = b.category == "Outros" && !b.catManual
+    /** O livro precisa desta procura? force = também os que já foram procurados. */
+    abstract fun wants(b: Book, force: Boolean): Boolean
 
-    /** Faltam ao livro capa ou categoria, e ainda não foi procurado há pouco. */
-    private fun needsAuto(b: Book) =
-        !b.deleted && (b.cover.isBlank() || isOther(b)) && !recentlyTried(b.id)
+    /** Aplica o resultado ao livro. Devolve o livro novo e se encontrou algo. */
+    abstract fun apply(cur: Book, e: Lookup.Enriched): Pair<Book, Boolean>
 
-    fun stop() {
-        job?.cancel()
-        job = null
-        progress.value = null
-        othersOnly.value = false
-    }
+    fun stop() { job?.cancel(); job = null; progress.value = null }
 
-    /**
-     * Volta automática: livros sem capa ou em Outros que não foram procurados há pouco (os de Outros primeiro).
-     * onlyOthers = true: só os livros em Outros, mesmo que já procurados (botão "Arrumar os de Outros").
-     *   Se a volta automática estiver a correr, é interrompida e esta passa à frente.
-     * retry = true: também os que ficaram com capa desenhada ("Tentar outra vez as que faltam").
-     */
-    fun start(retry: Boolean = false, onlyOthers: Boolean = false, done: ((Int) -> Unit)? = null) {
-        if (progress.value != null) {
-            if ((onlyOthers || retry) && !othersOnly.value) stop() else return
-        }
-        val live = Library.all.value.filter { !it.deleted }
-        val todo = when {
-            onlyOthers -> live.filter { isOther(it) }
-            retry -> live.filter { it.cover.isBlank() || it.cover == "-" || isOther(it) }
-            else -> live.filter { needsAuto(it) }
-        }.sortedByDescending { isOther(it) }
+    fun start(force: Boolean = false, done: ((Int) -> Unit)? = null) {
+        if (progress.value != null) { if (force) stop() else return }
+        val todo = Library.all.value.filter { !it.deleted && wants(it, force) && (force || !recentlyTried(it.id)) }
         if (todo.isEmpty()) { done?.invoke(0); return }
-        othersOnly.value = onlyOthers
         progress.value = 0 to todo.size
         job = scope.launch {
             var found = 0
             try {
                 for ((i, b) in todo.withIndex()) {
                     progress.value = i to todo.size
-                    val useGoogle = System.currentTimeMillis() > googlePauseUntil
-                    val e: Lookup.Enriched? = try { Lookup.enrich(b, useGoogle) } catch (_: Lookup.Busy) {
-                        // O Google Books atingiu o limite de pedidos: pausa de 30 minutos, entretanto só Open Library
-                        googlePauseUntil = System.currentTimeMillis() + 30 * 60_000L
-                        status.value = "O Google Books pediu uma pausa. Entretanto, a procurar no Open Library"
-                        runCatching { Lookup.enrich(b, useGoogle = false) }.getOrNull()
-                    }
-                    if (System.currentTimeMillis() > googlePauseUntil && e != null) status.value = "À procura no Google Books e no Open Library"
+                    val cur0 = Library.get(b.id) ?: continue
+                    if (!wants(cur0, force)) continue          // entretanto já ficou resolvido
+                    val e = Net.enrich(cur0, status)
                     if (e == null) { status.value = "Sem ligação à internet. Continua quando houver"; break }
                     remember(b.id, e.sure)
                     synchronized(Library) {
                         Library.get(b.id)?.let { cur ->
-                            var nb = cur
-                            if (!onlyOthers && (cur.cover.isBlank() || cur.cover == "-") || onlyOthers && cur.cover.isBlank()) {
-                                // "-" (não há capa) só quando o Google respondeu mesmo; senão fica para outra vez
-                                val c = e.cover.ifBlank { if (e.sure) "-" else cur.cover }
-                                if (c != cur.cover) nb = nb.copy(cover = c)
-                                if (e.cover.isNotBlank()) found++
-                            }
-                            if (isOther(cur) && e.text.isNotBlank()) {
-                                val r = Classify.classify(cur, e.text)
-                                if (r.category != "Outros") nb = nb.copy(category = r.category, tags = (cur.tags + r.tags).distinct().take(5))
-                            }
+                            val (nb, ok) = apply(cur, e)
+                            if (ok) found++
                             if (nb != cur) Library.upsert(nb)
                         }
                     }
-                    delay(if (System.currentTimeMillis() > googlePauseUntil) 1200 else 600)
                 }
             } finally {
-                // Só limpa o estado se esta volta não foi substituída por outra entretanto
-                if (job == coroutineContext[Job]) {
-                    progress.value = null
-                    othersOnly.value = false
-                    job = null
-                }
+                if (job == coroutineContext[Job]) { progress.value = null; job = null }
                 done?.invoke(found)
             }
         }
+    }
+}
+
+/** Capas em falta. */
+object Covers : Pass("procuras_capas.tsv") {
+    override fun wants(b: Book, force: Boolean) = b.cover.isBlank() || (force && b.cover == "-")
+
+    override fun apply(cur: Book, e: Lookup.Enriched): Pair<Book, Boolean> {
+        if (cur.cover.isNotBlank() && cur.cover != "-") return cur to false
+        // "-" (não há capa) só quando o Google respondeu mesmo; senão fica para outra vez
+        val c = e.cover.ifBlank { if (e.sure) "-" else cur.cover }
+        return cur.copy(cover = c) to e.cover.isNotBlank()
+    }
+}
+
+/** Livros em Outros (que não foram arrumados à mão). */
+object Categorias : Pass("procuras_categorias.tsv") {
+    override fun wants(b: Book, force: Boolean) = b.category == "Outros" && !b.catManual
+
+    override fun apply(cur: Book, e: Lookup.Enriched): Pair<Book, Boolean> {
+        var nb = cur
+        // Aproveita a capa, se faltar, já que veio na mesma resposta
+        if (cur.cover.isBlank() && e.cover.isNotBlank()) nb = nb.copy(cover = e.cover)
+        if (e.text.isBlank() || !wants(cur, true)) return nb to false
+        val r = Classify.classify(cur, e.text)
+        if (r.category == "Outros") return nb to false
+        return nb.copy(category = r.category, tags = (cur.tags + r.tags).distinct().take(5)) to true
     }
 }

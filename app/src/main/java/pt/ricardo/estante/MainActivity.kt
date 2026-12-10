@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Library.load(this)
         Covers.init(this)
+        Categorias.init(this)
         enableEdgeToEdge()
         setContent { EstanteTheme { App() } }
     }
@@ -121,7 +122,8 @@ fun App() {
             mp.edit().putInt("migracao", 18).apply()
         }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Classify.classifyMissing() }
-        Covers.start()   // capas que faltam, em segundo plano
+        Categorias.start()   // livros em Outros, em segundo plano
+        Covers.start()       // capas que faltam, em segundo plano (as duas partilham o ritmo dos pedidos)
     }
 
     // Mensagens das conversões em segundo plano

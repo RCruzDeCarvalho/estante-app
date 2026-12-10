@@ -23,7 +23,7 @@
         <!-- Leitor de códigos de barras do Google Play Services, descarregado na primeira utilização -->
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="barcode_ui" />
+            android:value="barcode_ui,ocr" />
 
         <activity
             android:name=".MainActivity"

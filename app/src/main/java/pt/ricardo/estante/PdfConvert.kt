@@ -1,29 +1,41 @@
 package pt.ricardo.estante
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Converte um PDF com texto num EPUB simples, para se poder ler com letra ajustável e ouvir em voz alta.
- * PDFs digitalizados (só imagens) não têm texto e não se convertem.
+ * Converte um PDF num EPUB simples, para se poder ler com letra ajustável e ouvir em voz alta.
+ * Páginas com texto são lidas directamente. Páginas que são só imagem (PDF digitalizado)
+ * passam por reconhecimento de texto (OCR) feito no próprio telemóvel, sem enviar nada para fora.
  */
 object PdfConvert {
-    class NoText : Exception("Este PDF não tem texto (deve ser digitalizado), por isso não dá para converter.")
+    class NoText : Exception("Não consegui encontrar texto neste PDF, nem com reconhecimento de texto.")
 
-    suspend fun convert(c: Context, pdf: File, out: File, title: String, author: String, progress: (Float) -> Unit): Int =
+    data class Report(val chapters: Int, val ocrPages: Int)
+
+    private fun letters(s: String) = s.count(Char::isLetter)
+
+    suspend fun convert(c: Context, pdf: File, out: File, title: String, author: String, progress: (Float, String) -> Unit): Report =
         withContext(Dispatchers.IO) {
             PDFBoxResourceLoader.init(c.applicationContext)
             val pages = ArrayList<String>()
             val outline = HashMap<Int, String>()
             PDDocument.load(pdf).use { doc ->
                 val n = doc.numberOfPages
-                // Índice interno do PDF (marcadores), se existir
                 runCatching {
                     var item: PDOutlineItem? = doc.documentCatalog.documentOutline?.firstChild
                     while (item != null) {
@@ -43,14 +55,58 @@ object PdfConvert {
                 for (i in 1..n) {
                     strip.startPage = i; strip.endPage = i
                     pages.add(runCatching { strip.getText(doc) }.getOrDefault(""))
-                    if (i % 5 == 0) progress(i.toFloat() / n * 0.9f)
+                    if (i % 5 == 0) progress(i.toFloat() / n * 0.25f, "A ler o texto do PDF")
                 }
             }
-            if (pages.sumOf { it.count(Char::isLetter) } < 500) throw NoText()
+
+            // Páginas quase sem texto: provavelmente são imagens, vão para o OCR
+            val needOcr = pages.indices.filter { letters(pages[it]) < 40 }
+            if (needOcr.isNotEmpty()) {
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    PdfRenderer(fd).use { renderer ->
+                        needOcr.forEachIndexed { k, i ->
+                            progress(0.25f + 0.7f * k / needOcr.size, "Reconhecimento de texto, página ${i + 1} de ${pages.size}")
+                            val text = runCatching {
+                                val bmp = renderer.openPage(i).let { p ->
+                                    try {
+                                        val w = 1600
+                                        val h = (w * p.height.toFloat() / p.width).toInt().coerceIn(1, 4000)
+                                        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                                            it.eraseColor(Color.WHITE)
+                                            p.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        }
+                                    } finally { p.close() }
+                                }
+                                // Na primeira vez, o Play Services ainda pode estar a descarregar o modelo de OCR
+                                var result: com.google.mlkit.vision.text.Text? = null
+                                var tries = 0
+                                while (result == null) {
+                                    try { result = recognizer.process(InputImage.fromBitmap(bmp, 0)).await() }
+                                    catch (e: Exception) {
+                                        if (++tries > 30) throw e
+                                        progress(0.25f, "A preparar o reconhecimento de texto (só da primeira vez)")
+                                        kotlinx.coroutines.delay(3000)
+                                    }
+                                }
+                                bmp.recycle()
+                                // Cada bloco reconhecido é tratado como um parágrafo, de cima para baixo
+                                result!!.textBlocks
+                                    .sortedWith(compareBy({ it.boundingBox?.top ?: 0 }, { it.boundingBox?.left ?: 0 }))
+                                    .joinToString("\n") { b -> PdfStructure.PARA + b.lines.joinToString("\n") { it.text } }
+                            }.getOrDefault("")
+                            pages[i] = text
+                        }
+                    }
+                }
+                recognizer.close()
+            }
+
+            if (pages.sumOf { letters(it) } < 500) throw NoText()
             val chapters = PdfStructure.build(pages, outline)
             val lang = SpeechText.language(pages.take(30).joinToString(" ")).language
             EpubWriter.write(out, title, author, chapters, lang)
-            progress(1f)
-            chapters.size
+            progress(1f, "A guardar")
+            Report(chapters.size, needOcr.size)
         }
 }

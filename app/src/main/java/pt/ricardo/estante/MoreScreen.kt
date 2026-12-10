@@ -256,6 +256,7 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     var url by remember { mutableStateOf(prefs.scriptUrl) }
     var folder by remember { mutableStateOf(prefs.driveFolder) }
+    var key by remember { mutableStateOf(prefs.scriptKey) }
     var scanning by remember { mutableStateOf(false) }
     var showSteps by remember { mutableStateOf(prefs.scriptUrl.isBlank()) }
     var used by remember { mutableStateOf(Shelf.used(ctx)) }
@@ -287,6 +288,12 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
     OutlinedTextField(
         url, { url = it; prefs.scriptUrl = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
         label = { Text("URL da aplicação Web do script") }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+    )
+    OutlinedTextField(
+        key, { key = it; if (it.isNotBlank()) prefs.scriptKey = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
+        label = { Text("Chave do script") },
+        supportingText = { Text("No outro telemóvel, põe aqui a mesma chave e o mesmo URL.") },
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
     )
     OutlinedTextField(
         folder, { folder = it; prefs.driveFolder = it }, singleLine = true, shape = RoundedCornerShape(12.dp),

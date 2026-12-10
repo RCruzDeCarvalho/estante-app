@@ -273,7 +273,8 @@ class Prefs(c: Context) {
         get() = p.getString("script_url", "")!!
         set(v) { p.edit().putString("script_url", v.trim()).apply() }
 
-    val scriptKey: String
+    var scriptKey: String
+        set(v) { p.edit().putString("script_key", v.trim()).apply() }
         get() = p.getString("script_key", null) ?: run {
             val chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
             val k = (1..28).map { chars[kotlin.random.Random.nextInt(chars.length)] }.joinToString("")

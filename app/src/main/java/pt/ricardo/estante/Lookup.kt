@@ -179,14 +179,15 @@ object Lookup {
     }
 
     /** Capa e texto para arrumar (categorias e descrição), numa só procura. null = sem resposta. */
-    data class Enriched(val cover: String, val text: String)
+    /** sure = false: não se pôde perguntar ao Google, por isso "sem capa" ainda não é certo. */
+    data class Enriched(val cover: String, val text: String, val sure: Boolean = true)
 
     /**
      * Procura capa e categorias. Devolve null se não houve ligação.
      * Lança Busy se o Google Books disser que há pedidos a mais (aí espera-se e tenta-se de novo).
      * Só se conclui "não há capa" quando o Google respondeu mesmo e não a tinha.
      */
-    fun enrich(b: Book): Enriched? {
+    fun enrich(b: Book, useGoogle: Boolean = true): Enriched? {
         val queries = buildList {
             if (b.isbn.isNotBlank()) add("isbn:${b.isbn}")
             val t = cleanTitle(b.title)
@@ -196,7 +197,7 @@ object Lookup {
         }
         var googleOk = false
         var cover = ""; var text = ""
-        for (q in queries) {
+        for (q in if (useGoogle) queries else emptyList()) {
             val (code, json) = fetch("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=3")
             if (code == 429 || code == 403) throw Busy()
             if (code == -1) return null
@@ -229,8 +230,8 @@ object Lookup {
                 }
             }
         }
-        if (!googleOk && cover.isBlank()) return null      // o Google não respondeu: não dá para concluir nada
-        return Enriched(cover, text)
+        if (useGoogle && !googleOk && cover.isBlank()) return null      // o Google não respondeu: não dá para concluir nada
+        return Enriched(cover, text, sure = useGoogle && googleOk)
     }
 
     /** Procura só a capa de um livro que já está na estante. */

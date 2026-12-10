@@ -212,7 +212,8 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
         val job by Covers.progress.collectAsState()
         job?.let { (done, total) ->
             LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
-            Text("A procurar capas e categorias: $done de $total. Continua mesmo que mudes de ecrã.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            val st by Covers.status.collectAsState()
+            Text("$st: $done de $total. Continua mesmo que mudes de ecrã.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         }
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (others > 0) OutlinedButton(enabled = job == null, onClick = {
@@ -236,7 +237,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
         val none = books.count { it.cover == "-" }
         Text(
             when {
-                coverRun != null -> "À procura de capas no Google Books e no Open Library…"
+                coverRun != null -> Covers.status.value + "…"
                 missing > 0 -> "Faltam capas a $missing livros. A app vai buscá-las sozinha quando tiver internet."
                 else -> "A app vai buscar sozinha as capas dos livros novos."
             } + if (none > 0 && coverRun == null) " Para $none livros não encontrei capa, por isso usam uma capa desenhada." else "",

@@ -211,10 +211,11 @@ object Classify {
         val books = Library.all.value
         var n = 0
         val out = books.map { b ->
-            if (b.deleted || b.category.isNotBlank()) b
+            if (b.deleted || b.catManual || (b.category.isNotBlank() && b.category != "Outros")) b
             else {
-                val r = classify(b); n++
-                b.copy(category = r.category, tags = (b.tags + r.tags).distinct())
+                val r = classify(b)
+                if (r.category == b.category) b
+                else { n++; b.copy(category = r.category, tags = (b.tags + r.tags).distinct()) }
             }
         }
         if (n > 0) Library.replaceAll(out)

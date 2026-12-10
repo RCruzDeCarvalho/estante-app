@@ -96,6 +96,14 @@ fun App() {
 
     // Livros novos (importados, do Drive ou acrescentados à mão) ganham categoria e hashtags
     androidx.compose.runtime.LaunchedEffect(all.size) {
+        // Uma vez só: as capas marcadas como "não há" nas versões 1.2 e 1.3 voltam a ser procuradas
+        val mp = ctx.getSharedPreferences("definicoes", android.content.Context.MODE_PRIVATE)
+        if (mp.getInt("migracao", 0) < 14) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                synchronized(Library) { Library.replaceAll(Library.all.value.map { if (it.cover == "-") it.copy(cover = "") else it }) }
+            }
+            mp.edit().putInt("migracao", 14).apply()
+        }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Classify.classifyMissing() }
         Covers.start()   // capas que faltam, em segundo plano
     }

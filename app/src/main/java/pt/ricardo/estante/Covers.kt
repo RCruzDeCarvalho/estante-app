@@ -34,7 +34,17 @@ object Covers {
             try {
                 for ((i, b) in todo.withIndex()) {
                     progress.value = i to todo.size
-                    val e = Lookup.enrich(b) ?: break       // sem internet: fica para depois
+                    var e: Lookup.Enriched? = null
+                    var waits = 0
+                    while (true) {
+                        try { e = Lookup.enrich(b); break }
+                        catch (_: Lookup.Busy) {
+                            if (++waits > 4) break
+                            progress.value = i to todo.size
+                            delay(60_000L * waits)       // o Google pediu calma: espera 1, 2, 3, 4 minutos
+                        }
+                    }
+                    if (e == null) break                 // sem internet ou o Google continua a recusar: fica para depois
                     tried.add(b.id)
                     synchronized(Library) {
                         Library.get(b.id)?.let { cur ->
@@ -50,7 +60,7 @@ object Covers {
                             if (nb != cur) Library.upsert(nb)
                         }
                     }
-                    delay(350)
+                    delay(1200)
                 }
             } finally {
                 progress.value = null

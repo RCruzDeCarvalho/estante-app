@@ -166,6 +166,54 @@ object Lookup {
         return if (answered) "" else null
     }
 
+    /** Capa e texto para arrumar (categorias e descrição), numa só procura. null = sem resposta. */
+    data class Enriched(val cover: String, val text: String)
+
+    fun enrich(b: Book): Enriched? {
+        val queries = buildList {
+            if (b.isbn.isNotBlank()) add("isbn:${b.isbn}")
+            val t = cleanTitle(b.title)
+            val a = b.author.split(',').first().trim().substringAfterLast(' ')
+            if (t.isNotBlank()) add(if (a.isNotBlank()) "intitle:$t inauthor:$a" else "intitle:$t")
+        }
+        var answered = false
+        var cover = ""; var text = ""
+        for (q in queries) {
+            val json = get("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=3") ?: continue
+            answered = true
+            val items = runCatching { JSONObject(json).optJSONArray("items") }.getOrNull() ?: continue
+            for (i in 0 until items.length()) {
+                val v = items.getJSONObject(i).optJSONObject("volumeInfo") ?: continue
+                if (cover.isBlank()) cover = v.optJSONObject("imageLinks")?.let { it.optString("thumbnail").ifBlank { it.optString("smallThumbnail") } }
+                    ?.replace("http://", "https://")?.replace("&edge=curl", "") ?: ""
+                if (text.isBlank()) {
+                    val cats = v.optJSONArray("categories")?.let { a -> (0 until a.length()).joinToString(" ") { a.getString(it) } } ?: ""
+                    val desc = v.optString("description").take(400)
+                    if (cats.isNotBlank() || desc.isNotBlank()) text = "$cats $desc"
+                }
+            }
+            if (cover.isNotBlank() && text.isNotBlank()) break
+        }
+        // Open Library: capa e assuntos
+        if (cover.isBlank() || text.isBlank()) {
+            val t = cleanTitle(b.title)
+            if (t.isNotBlank()) {
+                val json = get("https://openlibrary.org/search.json?title=${enc(t)}&author=${enc(Insights.firstAuthor(b.author))}&limit=3&fields=cover_i,subject")
+                if (json != null) {
+                    answered = true
+                    val docs = runCatching { JSONObject(json).getJSONArray("docs") }.getOrNull()
+                    if (docs != null) for (i in 0 until docs.length()) {
+                        val d = docs.getJSONObject(i)
+                        val id = d.optInt("cover_i")
+                        if (cover.isBlank() && id > 0) cover = "https://covers.openlibrary.org/b/id/$id-M.jpg"
+                        if (text.isBlank()) d.optJSONArray("subject")?.let { a -> text = (0 until minOf(a.length(), 15)).joinToString(" ") { a.getString(it) } }
+                    }
+                }
+            }
+        }
+        return if (answered) Enriched(cover, text) else null
+    }
+
     /** Procura só a capa de um livro que já está na estante. */
     suspend fun coverFor(b: Book): String? = withContext(Dispatchers.IO) { coverSearch(b)?.ifBlank { null } }
 }

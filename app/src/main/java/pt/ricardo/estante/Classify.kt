@@ -66,13 +66,48 @@ object Classify {
         add("História", "pemper")
         add("Mitologia", "millington")
         add("Referência", "godwin")
+        // Lista larga de autores conhecidos
+        add("Clássicos", "dumas", "dickens", "hugo", "balzac", "flaubert", "zola", "proust", "stendhal", "maupassant", "goethe", "hesse",
+            "remarque", "joyce", "wilde", "hardy", "conrad", "kipling", "faulkner", "salinger", "kerouac", "huxley", "queiroz", "garrett",
+            "camilo", "castelo branco", "dostoevsky", "dostoievsky", "tolstoi", "chekhov", "tchekhov", "gogol", "pushkin", "turgenev",
+            "brontë", "eliot", "thackeray", "defoe", "swift", "scott", "salgari", "london", "vonnegut", "bulgakov", "pasternak", "solzhenitsyn",
+            "calvino", "pirandello", "buzzati", "lampedusa", "manzoni", "machado de assis", "graciliano", "rosa", "lispector", "drummond")
+        add("Ficção literária", "murakami", "correia", "zafon", "zafón", "rushdie", "ishiguro", "mcewan", "atwood", "auster", "franzen", "irving",
+            "hosseini", "zusak", "picoult", "moyes", "ferrante", "peixoto", "tavares", "agualusa", "pepetela", "verissimo", "hugo mae",
+            "antonio lobo antunes", "lobo antunes antonio", "saramago", "mia couto", "chimamanda", "adichie", "rooney", "backman", "safak", "pamuk")
+        add("Policial e thriller", "doyle", "brown", "fleming", "ludlum", "clancy", "forsyth", "carre", "larsson", "nesbo", "nesbø", "mankell",
+            "camilleri", "simenon", "highsmith", "chandler", "hammett", "sayers", "deaver", "cussler", "rollins", "reichs", "slaughter",
+            "gerritsen", "coben", "grisham", "baldacci", "connelly", "flynn", "hawkins", "dicker", "lackberg", "läckberg", "daniel silva",
+            "lee child", "thomas harris", "patricia cornwell", "berry", "rollins", "mcdermid", "french", "tana french", "leon", "donna leon")
+        add("Terror e suspense", "stoker", "rice", "cronenberg", "del toro", "koontz", "barker", "straub", "lovecraft", "shelley", "matheson",
+            "joe hill", "james herbert", "jackson shirley", "shirley jackson")
+        add("Fantasia", "lewis", "pratchett", "gaiman", "jordan", "sanderson", "rothfuss", "abercrombie", "hobb", "feist", "eddings",
+            "goodkind", "salvatore", "weis", "hickman", "moorcock", "le guin", "pullman", "funke", "ende", "paolini", "riordan", "meyer",
+            "sapkowski", "lynch", "brooks", "terry brooks", "gemmell", "kay", "zimmer bradley", "aventuras fantasticas", "livingstone")
+        add("Ficção científica", "frank herbert", "brian herbert", "kevin j. anderson", "card", "scalzi", "simmons", "banks", "reynolds",
+            "lem", "sturgeon", "ellison", "gibson", "stephenson", "weir", "vinge", "niven", "pohl", "silverberg", "haldeman", "historias de robos",
+            "huxley aldous", "adams", "douglas adams", "wyndham", "zamyatin", "strugatsky", "corey", "leckie", "chiang", "liu")
+        add("Infantojuvenil", "perrault", "andersen", "collodi", "grimm", "belli", "dahl", "blyton", "carroll", "barrie", "baum", "kinney",
+            "magalhaes", "ana maria magalhaes", "isabel alcada", "sophia de mello", "milne", "white", "lowry", "rodari", "potter beatrix")
+        add("Poesia e teatro", "vicente", "camoes", "camões", "lorca", "pessoa fernando", "florbela", "espanca", "sophia", "rilke", "neruda",
+            "molière", "moliere", "ibsen", "chekhov teatro", "beckett", "brecht", "racine")
+        add("História", "plutarco", "beevor", "history channel", "harari", "diamond", "hobsbawm", "mattoso", "ramos", "saraiva", "herodoto",
+            "heródoto", "tucidides", "suetonio", "tacito", "keegan", "kershaw", "shirer", "figes", "montefiore", "frankopan", "mazower")
+        add("Biografia e memórias", "guevara", "isaacson", "mandela", "anne frank", "obama michelle", "malala", "ferguson")
+        add("Ciência e natureza", "einstein", "feynman", "dawkins", "gould", "attenborough", "goodall", "kaku", "tyson", "greene brian",
+            "carroll sean", "rovelli", "mukherjee", "yong", "wohlleben", "sapolsky", "pinker")
+        add("Religião e espiritualidade", "trussons", "tolle", "dalai lama", "lewis cs teologia", "chesterton", "merton", "nouwen", "ratzinger",
+            "papa francisco", "joao paulo ii", "santa teresa", "teresa de avila", "sao joao da cruz", "francisco de assis")
+        add("Psicologia e mente", "kahneman", "frankl", "jung", "goleman", "seligman", "csikszentmihalyi", "peterson", "yalom", "winnicott", "bowlby")
+        add("Desenvolvimento pessoal", "covey", "carnegie", "napoleon hill", "robbins", "tracy", "sharma", "clear", "duhigg", "newport", "ferriss", "holiday")
+        add("Sociedade e política", "trump", "gladwell", "chomsky", "piketty", "klein", "zizek", "harari sapiens", "orwell ensaio", "berlitz", "fukuyama", "huntington")
         add("Arte e viagens", "fliedl", "parouty", "cornish", "cassidy")
         add("Referência", "boxall", "holland")
         add("Ciência e natureza", "reader's digest", "digest")
         add("Banda desenhada", "arcudi", "nicieza", "cantwell", "nault")
         add("Poesia e teatro", "neruda", "morrison", "poe")
         add("Sobrevivência e preparação", "cobb", "dunton")
-        add("Sociedade e política", "kaczynski", "goldhagen", "toye", "frei", "stackelberg", "reed", "letria", "naidoo", "obama", "giuffre", "wagner zachary")
+        add("Sociedade e política", "kaczynski", "goldhagen", "toye", "frei", "stackelberg", "reed", "letria", "naidoo", "obama", "giuffre", "zachary wagner")
         add("Mitologia", "clayton", "aperlo", "greene liz", "sharman-burke")
         add("História", "gomes", "chagas", "alleau", "phillips", "filipovic", "bin ladin", "ladin")
     }
@@ -150,7 +185,9 @@ object Classify {
         // Temas muito claros no título ou nas categorias mandam mais do que o autor
         val strong = setOf("Mitologia", "Neurodiversidade", "Sobrevivência e preparação", "Culinária", "Banda desenhada")
         val ruleHit = rules.firstOrNull { (re, _) -> re.containsMatchIn(text) }?.second
-        val authorHit = byAuthor.entries.firstOrNull { (k, _) -> k.contains(' ') && authorF.contains(k) }?.value ?: byAuthor[surname]
+        val tokens = fold(b.author).split(Regex("[^a-z'-]+")).filter { it.length > 2 }
+        val authorHit = byAuthor.entries.firstOrNull { (k, _) -> k.contains(' ') && (authorF.contains(k) || fold(b.title).contains(k)) }?.value
+            ?: byAuthor[surname] ?: tokens.asReversed().firstNotNullOfOrNull { byAuthor[it] }
         val cat = when {
             ruleHit != null && ruleHit in strong -> ruleHit
             authorHit != null -> authorHit

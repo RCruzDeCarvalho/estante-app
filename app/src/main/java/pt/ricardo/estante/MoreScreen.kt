@@ -209,30 +209,14 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
                 if (others > 0) " Há $others em Outros. Posso procurá-los no Google Books para os arrumar melhor." else "",
             style = MaterialTheme.typography.bodyMedium
         )
-        coverProgress?.takeIf { classifying }?.let { (done, total) ->
+        val job by Covers.progress.collectAsState()
+        job?.let { (done, total) ->
             LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            Text("A procurar capas e categorias: $done de $total. Continua mesmo que mudes de ecrã.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         }
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (others > 0) OutlinedButton(enabled = coverProgress == null, onClick = {
-                classifying = true
-                scope.launch {
-                    val todo = Library.all.value.filter { !it.deleted && it.category == "Outros" && !it.catManual }
-                    var moved = 0
-                    todo.forEachIndexed { i, b ->
-                        coverProgress = i to todo.size
-                        val extra = Lookup.details(b)
-                        if (!extra.isNullOrBlank()) {
-                            val res = Classify.classify(b, extra)
-                            Library.get(b.id)?.let { cur ->
-                                if (res.category != "Outros") moved++
-                                Library.upsert(cur.copy(category = res.category, tags = (cur.tags + res.tags).distinct().take(5)))
-                            }
-                        }
-                        delay(250)
-                    }
-                    coverProgress = null; classifying = false
-                    toast("Arrumei $moved de ${todo.size}")
-                }
+            if (others > 0) OutlinedButton(enabled = job == null, onClick = {
+                Covers.start(retry = true) { scope.launch { toast("Arrumação terminada. Ficaram ${Library.all.value.count { it.category == "Outros" }} em Outros.") } }
             }) { Text("Arrumar os de Outros") }
             TextButton(onClick = {
                 scope.launch {

@@ -17,9 +17,16 @@ object Covers {
     /** Progresso: (feitos, total), ou null quando não está a trabalhar. */
     val progress = MutableStateFlow<Pair<Int, Int>?>(null)
 
+    /** Livros já procurados para arrumar (para não repetir sempre os mesmos). */
+    private val tried = HashSet<String>()
+
+    private fun needs(b: Book, retry: Boolean) =
+        !b.deleted && (b.cover.isBlank() || (retry && b.cover == "-") ||
+            (b.category == "Outros" && !b.catManual && (retry || b.id !in tried)))
+
     fun start(retry: Boolean = false, done: ((Int) -> Unit)? = null) {
         if (progress.value != null) return
-        val todo = Library.all.value.filter { !it.deleted && (it.cover.isBlank() || (retry && it.cover == "-")) }
+        val todo = Library.all.value.filter { needs(it, retry) }
         if (todo.isEmpty()) { done?.invoke(0); return }
         progress.value = 0 to todo.size
         scope.launch {
@@ -27,13 +34,20 @@ object Covers {
             try {
                 for ((i, b) in todo.withIndex()) {
                     progress.value = i to todo.size
-                    val url = Lookup.coverSearch(b) ?: break       // sem internet: fica para depois
+                    val e = Lookup.enrich(b) ?: break       // sem internet: fica para depois
+                    tried.add(b.id)
                     synchronized(Library) {
                         Library.get(b.id)?.let { cur ->
+                            var nb = cur
                             if (cur.cover.isBlank() || cur.cover == "-") {
-                                Library.upsert(cur.copy(cover = url.ifBlank { "-" }))
-                                if (url.isNotBlank()) found++
+                                nb = nb.copy(cover = e.cover.ifBlank { "-" })
+                                if (e.cover.isNotBlank()) found++
                             }
+                            if (cur.category == "Outros" && !cur.catManual && e.text.isNotBlank()) {
+                                val r = Classify.classify(cur, e.text)
+                                if (r.category != "Outros") nb = nb.copy(category = r.category, tags = (cur.tags + r.tags).distinct().take(5))
+                            }
+                            if (nb != cur) Library.upsert(nb)
                         }
                     }
                     delay(350)

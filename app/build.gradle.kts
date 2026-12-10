@@ -12,8 +12,8 @@ android {
         applicationId = "pt.ricardo.estante"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
     }
 
     // Chave fixa para que cada nova versão instale por cima da anterior

@@ -307,6 +307,10 @@ class Prefs(c: Context) {
         get() = p.getString("reader_theme", "papel")!!
         set(v) { p.edit().putString("reader_theme", v).apply() }
 
+    var ttsRate: Float
+        get() = p.getFloat("tts_rate", 1.0f)
+        set(v) { p.edit().putFloat("tts_rate", v).apply() }
+
     var gridView: Boolean
         get() = p.getBoolean("grid_view", false)
         set(v) { p.edit().putBoolean("grid_view", v).apply() }

@@ -38,6 +38,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.FastForward
+import androidx.compose.material.icons.outlined.FastRewind
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.TextDecrease
 import androidx.compose.material.icons.outlined.TextIncrease
 import androidx.compose.material3.Button
@@ -56,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -183,6 +189,21 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
         })();
     """.trimIndent()
 
+    // Leitura em voz alta
+    val narr by Narrator.state.collectAsState()
+    val speaking = narr?.let { it.bookId == b.id && it.fileId == file.id } == true
+    val notifPerm = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { list?.let { l -> Narrator.start(ctx, b, file, l, chapter, frac, r.me) } }
+    fun listen() {
+        val l = list ?: return
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        else Narrator.start(ctx, b, file, l, chapter, frac, r.me)
+    }
+    LaunchedEffect(Unit) { Narrator.message.collect { m -> if (m != null) { toast(m); Narrator.message.value = null } } }
+
     fun turn(dir: Int) = web?.evaluateJavascript(
         """(function(){var h=innerHeight-64;var m=document.documentElement.scrollHeight-innerHeight;
            if($dir>0){ if(scrollY>=m-4){Est.next();} else {scrollBy(0,h);} }
@@ -196,6 +217,16 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
         if (i !in l.indices) return
         chapter = i; startFrac = at; shown = false; atEnd = false
         web?.loadUrl(File(Shelf.prepared(ctx, file), l[i].path).toURI().toString())
+    }
+
+    // O texto acompanha a voz: muda de capítulo e desliza até ao parágrafo que está a ser lido
+    LaunchedEffect(narr?.chapter, narr?.para, speaking, shown) {
+        val n = narr ?: return@LaunchedEffect
+        if (!speaking) return@LaunchedEffect
+        if (n.chapter != chapter) load(n.chapter, n.frac)
+        else if (shown) web?.evaluateJavascript(
+            "window.scrollTo({top:(document.documentElement.scrollHeight-innerHeight)*${"%.4f".format(java.util.Locale.ROOT, n.frac)},behavior:'smooth'})", null
+        )
     }
 
     Box(Modifier.fillMaxSize().background(theme.bg)) {
@@ -265,7 +296,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                 }
             }
         }
-        AnimatedVisibility(bars || atEnd, enter = fadeIn(tween(160)), exit = fadeOut(tween(120)), modifier = Modifier.align(Alignment.BottomCenter)) {
+        AnimatedVisibility(bars || atEnd || speaking, enter = fadeIn(tween(160)), exit = fadeOut(tween(120)), modifier = Modifier.align(Alignment.BottomCenter)) {
             Surface(color = theme.bg.copy(alpha = 0.96f), contentColor = theme.fg) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     if (atEnd) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
@@ -280,9 +311,25 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                             onClose()
                         }) { Text("Marcar como lido") }
                     }
+                    if (speaking) narr?.let { n ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+                            IconButton(onClick = { Narrator.skip(-1) }) { Icon(Icons.Outlined.FastRewind, "Parágrafo anterior") }
+                            androidx.compose.material3.FilledIconButton(onClick = { Narrator.toggle() }) {
+                                Icon(if (n.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (n.playing) "Pausa" else "Continuar")
+                            }
+                            IconButton(onClick = { Narrator.skip(1) }) { Icon(Icons.Outlined.FastForward, "Parágrafo seguinte") }
+                            TextButton(onClick = {
+                                val rs = Narrator.rates
+                                Narrator.setRate(ctx, rs[(rs.indexOf(n.rate).coerceAtLeast(0) + 1) % rs.size])
+                            }) { Text("${"%.1f".format(n.rate).replace('.', ',')}×") }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { Narrator.stop() }) { Text("Parar") }
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("$pct%", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(48.dp))
                         Text(if (list != null) "Capítulo ${chapter + 1} de ${list.size}" else "", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        if (!speaking) IconButton(onClick = { listen() }) { Icon(Icons.Outlined.Headphones, "Ouvir em voz alta") }
                         IconButton(onClick = { font = (font - 10).coerceAtLeast(70); prefs.fontScale = font }) { Icon(Icons.Outlined.TextDecrease, "Letra mais pequena") }
                         IconButton(onClick = { font = (font + 10).coerceAtMost(220); prefs.fontScale = font }) { Icon(Icons.Outlined.TextIncrease, "Letra maior") }
                         IconButton(onClick = {
@@ -306,7 +353,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                         colors = ListItemDefaults.colors(
                             containerColor = if (i == chapter) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
                         ),
-                        modifier = Modifier.clickable { toc = false; load(i, 0f) }
+                        modifier = Modifier.clickable { toc = false; if (speaking) Narrator.jump(i) else load(i, 0f) }
                     )
                 }
             }

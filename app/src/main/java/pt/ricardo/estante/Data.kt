@@ -88,7 +88,7 @@ data class Book(
     fun state(reader: String) = states[reader] ?: RState()
     val isbn get() = isbn13.ifBlank { isbn10 }
     fun coverUrl(): String = when {
-        cover.isNotBlank() -> cover
+        cover.isNotBlank() && cover != "-" -> cover
         isbn.isNotBlank() -> "https://covers.openlibrary.org/b/isbn/$isbn-M.jpg?default=false"
         else -> ""
     }
@@ -306,6 +306,10 @@ class Prefs(c: Context) {
     var readerTheme: String
         get() = p.getString("reader_theme", "papel")!!
         set(v) { p.edit().putString("reader_theme", v).apply() }
+
+    var gridView: Boolean
+        get() = p.getBoolean("grid_view", false)
+        set(v) { p.edit().putBoolean("grid_view", v).apply() }
 
     var lastImport: Long
         get() = p.getLong("last_import", 0L)

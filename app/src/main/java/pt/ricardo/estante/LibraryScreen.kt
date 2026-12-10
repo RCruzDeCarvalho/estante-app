@@ -1,6 +1,11 @@
 package pt.ricardo.estante
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +27,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +74,11 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
     var formatF by rememberSaveable { mutableStateOf("") }   // "", "papel" ou "digital"
     var category by rememberSaveable { mutableStateOf("") }
     var sortMenu by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { Prefs(ctx) }
+    var grid by remember { mutableStateOf(prefs.gridView) }
+    val widthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val cols = ((widthDp - 28) / 112).coerceIn(3, 6)
     val list = rememberLazyListState()
 
     val shown = remember(books, query, filter, sort, formatF, category, r) {
@@ -126,6 +138,9 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                                 "${books.size} livros, $paper em papel cá em casa",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        IconButton(onClick = { grid = !grid; prefs.gridView = grid }) {
+                            Icon(if (grid) Icons.Outlined.ViewList else Icons.Outlined.GridView, if (grid) "Ver em lista" else "Ver capas")
                         }
                         Box {
                             IconButton(onClick = { sortMenu = true }) { Icon(Icons.Outlined.SwapVert, "Ordenar") }
@@ -195,7 +210,17 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                     "Carrega em Acrescentar para ler o código de barras de um livro, ou importa a tua biblioteca do Goodreads em Mais."
                 ) else EmptyNote("Nada por aqui", "Nenhum livro corresponde a esta procura.")
             }
-            items(shown, key = { it.id }) { b ->
+            if (grid) {
+                items(shown.chunked(cols), key = { row -> row.first().id }) { row ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).animateItem(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        row.forEach { b -> CoverCell(b, Modifier.weight(1f)) { onOpen(b.id) } }
+                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else items(shown, key = { it.id }) { b ->
                 BookRow(b, onClick = { onOpen(b.id) }, modifier = Modifier.animateItem())
             }
         }
@@ -235,6 +260,39 @@ fun BookRow(b: Book, onClick: () -> Unit, modifier: Modifier = Modifier, extra: 
                 )
                 extra?.invoke()
             }
+        }
+    }
+}
+
+/** Uma capa na vista de estante, com o título por baixo e o estado de leitura num pontinho. */
+@Composable
+fun CoverCell(b: Book, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val r = LocalReaders.current
+    val s = b.state(r.me).status
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val w = maxWidth
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)) {
+            Box {
+                Cover(b, w)
+                val dot = when (s) {
+                    St.READ -> MaterialTheme.colorScheme.primary
+                    St.READING -> MaterialTheme.colorScheme.secondary
+                    else -> null
+                }
+                if (dot != null) Box(
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(12.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(dot).border(1.5.dp, MaterialTheme.colorScheme.surface, androidx.compose.foundation.shape.CircleShape)
+                )
+                if (b.files.isNotEmpty() || b.format != Fmt.PAPER) Text(
+                    if (b.format == Fmt.AUDIO) "ÁUDIO" else "DIGITAL",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+            Text(b.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

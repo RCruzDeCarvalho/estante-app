@@ -97,6 +97,7 @@ fun App() {
     // Livros novos (importados, do Drive ou acrescentados à mão) ganham categoria e hashtags
     androidx.compose.runtime.LaunchedEffect(all.size) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Classify.classifyMissing() }
+        Covers.start()   // capas que faltam, em segundo plano
     }
 
     BackHandler(enabled = open != null && reading == null) { open = null }

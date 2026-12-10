@@ -131,11 +131,41 @@ object Lookup {
         "$cats ${v.optString("description").take(400)}"
     }
 
-    /** Procura só a capa de um livro que já está na estante. */
-    suspend fun coverFor(b: Book): String? = withContext(Dispatchers.IO) {
-        val q = if (b.isbn.isNotBlank()) "isbn:${b.isbn}"
-        else "intitle:${b.title.substringBefore('(').trim()} inauthor:${b.author.substringAfterLast(' ')}"
-        googleItems(get("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=3"))
-            .firstOrNull { it.cover.isNotBlank() }?.cover
+    private fun cleanTitle(t: String) = t.substringBefore(" (").substringBefore(":").substringBefore(" - ").trim()
+
+    /**
+     * Procura a capa de um livro já na estante. Devolve o endereço, "" se não houver capa,
+     * ou null se não houve resposta (sem internet ou demasiados pedidos).
+     */
+    fun coverSearch(b: Book): String? {
+        val queries = buildList {
+            if (b.isbn.isNotBlank()) add("isbn:${b.isbn}")
+            val t = cleanTitle(b.title)
+            val a = b.author.split(',').first().trim().substringAfterLast(' ')
+            if (t.isNotBlank()) add(if (a.isNotBlank()) "intitle:$t inauthor:$a" else "intitle:$t")
+        }
+        var answered = false
+        for (q in queries) {
+            val json = get("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=5") ?: continue
+            answered = true
+            googleItems(json).firstOrNull { it.cover.isNotBlank() }?.let { return it.cover }
+        }
+        // Último recurso: Open Library pelo título e autor
+        val t = cleanTitle(b.title)
+        if (t.isNotBlank()) {
+            val json = get("https://openlibrary.org/search.json?title=${enc(t)}&author=${enc(Insights.firstAuthor(b.author))}&limit=3&fields=cover_i")
+            if (json != null) {
+                answered = true
+                val docs = runCatching { JSONObject(json).getJSONArray("docs") }.getOrNull()
+                if (docs != null) for (i in 0 until docs.length()) {
+                    val id = docs.getJSONObject(i).optInt("cover_i")
+                    if (id > 0) return "https://covers.openlibrary.org/b/id/$id-M.jpg"
+                }
+            }
+        }
+        return if (answered) "" else null
     }
+
+    /** Procura só a capa de um livro que já está na estante. */
+    suspend fun coverFor(b: Book): String? = withContext(Dispatchers.IO) { coverSearch(b)?.ifBlank { null } }
 }

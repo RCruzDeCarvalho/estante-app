@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -237,30 +238,25 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
 
         // Capas
         SectionTitle("Capas")
+        val coverRun by Covers.progress.collectAsState()
         val missing = books.count { it.cover.isBlank() }
-        Text("$missing livros usam a capa do Open Library ou uma capa desenhada. Posso procurar capas no Google Books para eles.",
-            style = MaterialTheme.typography.bodyMedium)
-        coverProgress?.takeIf { !classifying }?.let { (done, total) ->
+        val none = books.count { it.cover == "-" }
+        Text(
+            when {
+                coverRun != null -> "À procura de capas no Google Books e no Open Library…"
+                missing > 0 -> "Faltam capas a $missing livros. A app vai buscá-las sozinha quando tiver internet."
+                else -> "A app vai buscar sozinha as capas dos livros novos."
+            } + if (none > 0 && coverRun == null) " Para $none livros não encontrei capa, por isso usam uma capa desenhada." else "",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        coverRun?.let { (done, total) ->
             LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
             Text("$done de $total", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         }
-        OutlinedButton(
-            enabled = coverProgress == null && missing > 0,
-            onClick = {
-                scope.launch {
-                    val todo = Library.all.value.filter { !it.deleted && it.cover.isBlank() }
-                    var found = 0
-                    todo.forEachIndexed { i, b ->
-                        coverProgress = i to todo.size
-                        Lookup.coverFor(b)?.let { url -> Library.get(b.id)?.let { Library.upsert(it.copy(cover = url)); found++ } }
-                        delay(250)
-                    }
-                    coverProgress = null
-                    toast("Encontrei $found capas")
-                }
-            },
+        if (coverRun == null && (missing > 0 || none > 0)) OutlinedButton(
+            onClick = { Covers.start(retry = true) { n -> scope.launch { toast("Encontrei $n capas") } } },
             modifier = Modifier.padding(top = 10.dp)
-        ) { Text("Procurar capas") }
+        ) { Text(if (missing > 0) "Procurar agora" else "Tentar outra vez as que faltam") }
 
         HorizontalDivider(Modifier.padding(top = 28.dp, bottom = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
         Text("Estante ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)

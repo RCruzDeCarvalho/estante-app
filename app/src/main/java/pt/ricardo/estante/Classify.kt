@@ -168,7 +168,9 @@ object Classify {
     }
 
     /** Classifica sem internet todos os livros que ainda não têm categoria. */
-    fun classifyMissing(): Int {
+    fun classifyMissing(): Int = synchronized(Library) { classifyLocked() }
+
+    private fun classifyLocked(): Int {
         val books = Library.all.value
         var n = 0
         val out = books.map { b ->

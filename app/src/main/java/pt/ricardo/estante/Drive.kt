@@ -157,7 +157,9 @@ function out(o) {
      * Os outros entram como livros novos em formato e-book. Ficheiros já conhecidos não são repetidos,
      * nem os de livros que foram tirados da estante.
      */
-    fun merge(remote: List<RemoteFile>): ScanResult {
+    fun merge(remote: List<RemoteFile>): ScanResult = synchronized(Library) { mergeLocked(remote) }
+
+    private fun mergeLocked(remote: List<RemoteFile>): ScanResult {
         val books = Library.all.value.toMutableList()
         val known = books.flatMap { b -> b.files.map { it.id } }.toHashSet()
         val byKey = HashMap<String, Int>()

@@ -46,7 +46,10 @@ object Goodreads {
 
     private val reservedShelves = setOf("read", "to-read", "currently-reading", "past-reads")
 
-    fun import(text: String, reader: String, ownedShelf: String): Result? {
+    /** Tudo dentro de um único bloqueio, para nenhuma outra tarefa (capas, sincronização) se meter a meio. */
+    fun import(text: String, reader: String, ownedShelf: String): Result? = synchronized(Library) { importLocked(text, reader, ownedShelf) }
+
+    private fun importLocked(text: String, reader: String, ownedShelf: String): Result? {
         val rows = parseCsv(text)
         if (rows.size < 2) return null
         val h = rows[0].map { it.trim() }

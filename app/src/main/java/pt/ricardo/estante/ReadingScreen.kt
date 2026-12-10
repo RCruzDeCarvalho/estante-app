@@ -75,6 +75,12 @@ fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit, onRead: (String, 
             )
             Spacer(Modifier.height(16.dp))
         }
+        if (reading.isEmpty() && books.none { it.state(r.me).status == St.READ }) item {
+            EmptyNote(
+                "Ainda não há leituras",
+                "Para trazer os livros que já leste e os que estás a ler, vai a Mais › Goodreads › Importar CSV e escolhe o ficheiro exportado do Goodreads."
+            )
+        }
         items(reading, key = { it.id }) { b ->
             val s = b.state(r.me)
             PressCard(onClick = { onOpen(b.id) }, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {

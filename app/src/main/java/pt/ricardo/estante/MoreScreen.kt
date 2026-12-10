@@ -177,6 +177,15 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             "Importa a exportação do Goodreads (My Books › Import and export › Export Library) para ${r.meName}. Podes repetir sempre que quiseres. Não duplica livros e não desfaz o que marcaste aqui.",
             style = MaterialTheme.typography.bodyMedium
         )
+        val counts = books.groupingBy { it.state(r.me).status }.eachCount()
+        Text(
+            "Neste telemóvel, para ${r.meName}: ${counts[St.READ] ?: 0} lidos, ${counts[St.READING] ?: 0} a ler, ${counts[St.TO_READ] ?: 0} por ler.",
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp)
+        )
+        if ((counts[St.READ] ?: 0) == 0 && (counts[St.READING] ?: 0) == 0) Text(
+            "Ainda não há leituras marcadas. Importa o ficheiro do Goodreads aqui em baixo.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary
+        )
         key(refresh) {
             if (prefs.lastImport > 0) Text("Última importação " + DateUtils.getRelativeTimeSpanString(prefs.lastImport).toString().lowercase(),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
@@ -228,7 +237,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             TextButton(onClick = {
                 scope.launch {
                     withContext(Dispatchers.Default) {
-                        Library.replaceAll(Library.all.value.map { if (it.catManual) it else it.copy(category = "", tags = emptyList()) })
+                        synchronized(Library) { Library.replaceAll(Library.all.value.map { if (it.catManual) it else it.copy(category = "", tags = emptyList()) }) }
                         Classify.classifyMissing()
                     }
                     toast("Arrumação refeita")

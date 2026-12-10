@@ -28,10 +28,12 @@ object Covers {
                 for ((i, b) in todo.withIndex()) {
                     progress.value = i to todo.size
                     val url = Lookup.coverSearch(b) ?: break       // sem internet: fica para depois
-                    Library.get(b.id)?.let { cur ->
-                        if (cur.cover.isBlank() || cur.cover == "-") {
-                            Library.upsert(cur.copy(cover = url.ifBlank { "-" }))
-                            if (url.isNotBlank()) found++
+                    synchronized(Library) {
+                        Library.get(b.id)?.let { cur ->
+                            if (cur.cover.isBlank() || cur.cover == "-") {
+                                Library.upsert(cur.copy(cover = url.ifBlank { "-" }))
+                                if (url.isNotBlank()) found++
+                            }
                         }
                     }
                     delay(350)

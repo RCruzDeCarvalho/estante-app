@@ -35,8 +35,9 @@ object Sync {
             val text = c.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
             val remote = if (text.isBlank()) emptyList() else Json.parseLibrary(text)
                 ?: return@withContext Out.Fail("O ficheiro escolhido não é uma cópia da Estante.").also { prefs.syncError = (it as Out.Fail).why }
-            val merged = mergeLibraries(Library.all.value, remote)
-            Library.replaceAll(merged)
+            val merged = synchronized(Library) {
+                mergeLibraries(Library.all.value, remote).also { Library.replaceAll(it) }
+            }
             c.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(Json.library(merged).toByteArray()) }
             prefs.lastSync = System.currentTimeMillis()
             prefs.syncError = null

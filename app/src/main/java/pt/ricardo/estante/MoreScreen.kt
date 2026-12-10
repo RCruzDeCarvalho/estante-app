@@ -217,7 +217,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
         }
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (others > 0) OutlinedButton(enabled = job == null, onClick = {
-                Covers.start(retry = true) { scope.launch { toast("Arrumação terminada. Ficaram ${Library.all.value.count { it.category == "Outros" }} em Outros.") } }
+                Covers.start(onlyOthers = true) { scope.launch { toast("Arrumação terminada. Ficaram ${Library.all.value.count { it.category == "Outros" }} em Outros.") } }
             }) { Text("Arrumar os de Outros") }
             TextButton(onClick = {
                 scope.launch {

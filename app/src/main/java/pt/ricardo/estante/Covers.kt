@@ -22,14 +22,21 @@ object Covers {
     /** Livros já procurados para arrumar (para não repetir sempre os mesmos). */
     private val tried = HashSet<String>()
 
-    private fun needs(b: Book, retry: Boolean) =
-        !b.deleted && b.id !in tried && (b.cover.isBlank() || (retry && b.cover == "-") ||
-            (b.category == "Outros" && !b.catManual))
+    private fun isOther(b: Book) = b.category == "Outros" && !b.catManual
 
-    fun start(retry: Boolean = false, done: ((Int) -> Unit)? = null) {
+    private fun needs(b: Book, retry: Boolean) =
+        !b.deleted && b.id !in tried && (b.cover.isBlank() || (retry && b.cover == "-") || isOther(b))
+
+    /**
+     * onlyOthers = true: só os livros em Outros (botão "Arrumar os de Outros").
+     * Caso contrário, capas em falta e Outros, com os de Outros primeiro.
+     */
+    fun start(retry: Boolean = false, onlyOthers: Boolean = false, done: ((Int) -> Unit)? = null) {
         if (progress.value != null) return
-        if (retry) tried.clear()
-        val todo = Library.all.value.filter { needs(it, retry) }
+        if (retry || onlyOthers) tried.clear()
+        val live = Library.all.value.filter { !it.deleted }
+        val todo = if (onlyOthers) live.filter { isOther(it) }
+        else live.filter { needs(it, retry) }.sortedByDescending { isOther(it) }
         if (todo.isEmpty()) { done?.invoke(0); return }
         progress.value = 0 to todo.size
         scope.launch {
@@ -50,7 +57,7 @@ object Covers {
                     synchronized(Library) {
                         Library.get(b.id)?.let { cur ->
                             var nb = cur
-                            if (cur.cover.isBlank() || cur.cover == "-") {
+                            if (!onlyOthers && (cur.cover.isBlank() || cur.cover == "-") || onlyOthers && cur.cover.isBlank()) {
                                 // "-" (não há capa) só quando o Google respondeu mesmo; senão fica para outra vez
                                 val c = e.cover.ifBlank { if (e.sure) "-" else cur.cover }
                                 if (c != cur.cover) nb = nb.copy(cover = c)

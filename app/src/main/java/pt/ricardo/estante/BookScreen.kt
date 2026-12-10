@@ -534,45 +534,36 @@ private fun EbookBlock(b: Book, s: RState, onRead: (EFile) -> Unit) {
             }
         }) { Text("Descarregar e ler · ${megas(best.size)}") }
     }
-    // PDF → EPUB: letra ajustável e leitura em voz alta
+    // PDF → EPUB: letra ajustável e leitura em voz alta. Corre em segundo plano (Converter).
     if (best.ext == "pdf" && local && b.files.none { it.ext == "epub" }) {
-        var conv by remember { mutableStateOf<Float?>(null) }
-        var convMsg by remember { mutableStateOf("") }
-        // O ecrã fica ligado enquanto converte (o reconhecimento de texto pode demorar alguns minutos)
-        val view = androidx.compose.ui.platform.LocalView.current
-        androidx.compose.runtime.DisposableEffect(conv != null) {
-            view.keepScreenOn = conv != null
-            onDispose { view.keepScreenOn = false }
+        val job by Converter.job.collectAsState()
+        val mine = job?.bookId == b.id
+        val already = remember(b.files, job) { PdfConvert.pagesDone(ctx, best.id) }
+        val notif = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) { Converter.start(ctx, b.id) }
+        if (mine) Column(Modifier.padding(top = 10.dp)) {
+            val j = job!!
+            androidx.compose.material3.LinearProgressIndicator(progress = { j.frac }, modifier = Modifier.fillMaxWidth())
+            Text("${j.msg}… ${(j.frac * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+            Text("Podes sair da app ou desligar o ecrã. A conversão continua e avisa numa notificação quando acabar.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else OutlinedButton(
+            enabled = job == null,
+            onClick = {
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) notif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                else Converter.start(ctx, b.id)
+            },
+            modifier = Modifier.padding(top = 10.dp)
+        ) {
+            Text(when {
+                job != null -> "A converter outro livro…"
+                already > 0 -> "Continuar a conversão ($already páginas feitas)"
+                else -> "Converter para EPUB"
+            })
         }
-        if (conv != null) Column(Modifier.padding(top = 10.dp)) {
-            androidx.compose.material3.LinearProgressIndicator(progress = { conv ?: 0f }, modifier = Modifier.fillMaxWidth())
-            Text(if ((conv ?: 0f) < 1f) "$convMsg… ${((conv ?: 0f) * 100).toInt()}%" else "A guardar no Drive…",
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
-            Text("Deixa a app aberta nesta ficha até acabar.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else OutlinedButton(onClick = {
-            conv = 0f
-            scope.launch {
-                val tmp = java.io.File(Shelf.root(ctx), "${best.id}_convertido.epub")
-                try {
-                    val rep = PdfConvert.convert(ctx, Shelf.file(ctx, best), tmp, b.title, b.author) { p, m -> scope.launch { conv = p; convMsg = m } }
-                    val n = rep.chapters
-                    val name = best.name.substringBeforeLast('.') + ".epub"
-                    val (id, onDrive) = try { Drive.upload(prefs, tmp, name) to true } catch (e: Exception) {
-                        toast(e.message ?: "Não consegui guardar no Drive"); ("local_" + best.id) to false
-                    }
-                    val ef = EFile(id, name, tmp.length(), "epub", if (onDrive) "Convertidos pela Estante" else "Só neste telemóvel")
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        Shelf.file(ctx, ef).parentFile?.mkdirs(); tmp.renameTo(Shelf.file(ctx, ef))
-                    }
-                    Library.get(b.id)?.let { Library.upsert(it.copy(files = it.files + ef)) }
-                    toast("Convertido em $n capítulos" + (if (rep.ocrPages > 0) ", ${rep.ocrPages} páginas por reconhecimento de texto" else "") + if (onDrive) " e guardado no Drive, em Estante - convertidos." else ".")
-                } catch (e: Throwable) {
-                    tmp.delete()
-                    toast(if (e is Exception && e.message != null) e.message!! else "Não consegui converter este PDF (pode estar protegido com palavra-passe)")
-                }
-                conv = null; version++
-            }
-        }, modifier = Modifier.padding(top = 10.dp)) { Text("Converter para EPUB") }
         Text("O EPUB deixa mudar o tamanho da letra e ouvir em voz alta. Se o PDF for digitalizado, o texto é reconhecido no próprio telemóvel. Imagens e tabelas perdem-se. O PDF original fica como está.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
     }

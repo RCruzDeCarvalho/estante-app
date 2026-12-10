@@ -29,9 +29,17 @@ object PdfConvert {
 
     private fun letters(s: String) = s.count(Char::isLetter)
 
-    suspend fun convert(c: Context, pdf: File, out: File, title: String, author: String, progress: (Float, String) -> Unit): Report =
+    /** Pasta onde cada página convertida fica guardada, para retomar se a conversão for interrompida. */
+    fun cacheDir(c: Context, pdfId: String) = File(Shelf.root(c), "${pdfId}_paginas")
+
+    fun pagesDone(c: Context, pdfId: String): Int = cacheDir(c, pdfId).listFiles()?.count { it.name.endsWith(".txt") } ?: 0
+
+    suspend fun convert(c: Context, pdf: File, pdfId: String, out: File, title: String, author: String, progress: (Float, String) -> Unit): Report =
         withContext(Dispatchers.IO) {
             PDFBoxResourceLoader.init(c.applicationContext)
+            val cache = cacheDir(c, pdfId).apply { mkdirs() }
+            fun cf(i: Int) = File(cache, "p%04d.txt".format(i))
+            fun ocrMark(i: Int) = File(cache, "p%04d.ocr".format(i))
             val pages = ArrayList<String>()
             val outline = HashMap<Int, String>()
             PDDocument.load(pdf).use { doc ->
@@ -53,14 +61,18 @@ object PdfConvert {
                     lineSeparator = "\n"
                 }
                 for (i in 1..n) {
+                    val f = cf(i - 1)
+                    if (f.exists()) { pages.add(f.readText()); continue }   // já feita numa tentativa anterior
                     strip.startPage = i; strip.endPage = i
-                    pages.add(runCatching { strip.getText(doc) }.getOrDefault(""))
+                    val t = runCatching { strip.getText(doc) }.getOrDefault("")
+                    f.writeText(t); pages.add(t)
                     if (i % 5 == 0) progress(i.toFloat() / n * 0.25f, "A ler o texto do PDF")
                 }
             }
 
             // Páginas quase sem texto: provavelmente são imagens, vão para o OCR
-            val needOcr = pages.indices.filter { letters(pages[it]) < 40 }
+            val needOcr = pages.indices.filter { letters(pages[it]) < 40 && !ocrMark(it).exists() }
+            val ocrBefore = pages.indices.count { ocrMark(it).exists() }
             if (needOcr.isNotEmpty()) {
                 val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
@@ -96,6 +108,7 @@ object PdfConvert {
                                     .joinToString("\n") { b -> PdfStructure.PARA + b.lines.joinToString("\n") { it.text } }
                             }.getOrDefault("")
                             pages[i] = text
+                            cf(i).writeText(text); ocrMark(i).createNewFile()
                         }
                     }
                 }
@@ -107,6 +120,7 @@ object PdfConvert {
             val lang = SpeechText.language(pages.take(30).joinToString(" ")).language
             EpubWriter.write(out, title, author, chapters, lang)
             progress(1f, "A guardar")
-            Report(chapters.size, needOcr.size)
+            cache.deleteRecursively()
+            Report(chapters.size, needOcr.size + ocrBefore)
         }
 }

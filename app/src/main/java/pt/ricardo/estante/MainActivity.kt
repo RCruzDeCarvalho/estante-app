@@ -100,6 +100,30 @@ fun App() {
         Covers.start()   // capas que faltam, em segundo plano
     }
 
+    // Mensagens das conversões em segundo plano
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        Converter.finished.collect { m -> if (m != null) { toast(m); Converter.finished.value = null } }
+    }
+
+    // No menu de raiz, a seta para trás leva primeiro à Estante e depois pergunta se é para sair
+    var confirmExit by remember { mutableStateOf(false) }
+    BackHandler(enabled = open == null && reading == null) {
+        if (tab != Tab.SHELF) tab = Tab.SHELF else confirmExit = true
+    }
+    if (confirmExit) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmExit = false },
+        title = { Text("Sair da Estante?") },
+        text = {
+            Text(
+                if (Converter.job.value != null || Narrator.state.value != null)
+                    "A conversão ou a leitura em voz alta continuam em segundo plano."
+                else "Até à próxima leitura."
+            )
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmExit = false; (ctx as? android.app.Activity)?.finish() }) { Text("Sair") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmExit = false }) { Text("Ficar") } }
+    )
+
     BackHandler(enabled = open != null && reading == null) { open = null }
     BackHandler(enabled = reading != null) { reading = null }
     val openReader: (String, EFile) -> Unit = { bookId, f -> reading = "$bookId|${f.id}" }

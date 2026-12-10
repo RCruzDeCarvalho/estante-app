@@ -122,6 +122,7 @@ fun App() {
             mp.edit().putInt("migracao", 18).apply()
         }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Classify.classifyMissing() }
+        Net.setKey(prefs.booksKey)
         Categorias.start()   // livros em Outros, em segundo plano
         Covers.start()       // capas que faltam, em segundo plano (as duas partilham o ritmo dos pedidos)
     }

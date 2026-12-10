@@ -287,6 +287,11 @@ class Prefs(c: Context) {
             p.edit().putString("script_key", k).apply(); k
         }
 
+    /** Chave própria da API do Google Books (opcional). */
+    var booksKey: String
+        get() = p.getString("books_key", "")!!
+        set(v) { p.edit().putString("books_key", v.trim()).apply() }
+
     var driveFolder: String
         get() = p.getString("drive_folder", "15j0jbhEDh-Kl6oar7zBTsC4qtvgVbD5u")!!
         set(v) { p.edit().putString("drive_folder", v.trim()).apply() }

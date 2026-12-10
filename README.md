@@ -5,7 +5,7 @@ App Android do Ricardo e da Leonor para a biblioteca lá de casa. Faz o que o Go
 ## O que faz
 
 - **Biblioteca física.** Cada livro diz se o temos, em que formato (papel, e-book, audiolivro) e onde está. Empréstimos com nome e data, e uma lista dos que andam fora de casa.
-- **Código de barras.** Aponta-se a câmara à contracapa e o livro entra com título, autor, páginas e capa (Google Books, com o Open Library de reserva). Também dá para procurar pelo título ou escrever à mão.
+- **Código de barras.** Aponta-se a câmara à contracapa e o livro entra com título, autor, páginas e capa (Google Books, com o Open Library de reserva). Também dá para procurar pelo título ou escrever à mão. Em Mais pode guardar-se uma chave própria da API do Google Books, para ter quota só nossa.
 - **Dois leitores.** O Ricardo e a Leonor têm cada um o seu estado, nota, datas, página e opinião em cada livro. A ficha mostra o que o outro achou.
 - **A ler.** Livros abertos com progresso por página.
 - **Próxima leitura.** Sugestões a partir do que está por ler, com mais peso para o que espera há anos, para autores a quem se dá boa nota e para o que o outro adorou. Filtros por tamanho e "só em papel cá em casa".

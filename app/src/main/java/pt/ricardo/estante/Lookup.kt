@@ -25,6 +25,21 @@ data class Found(
 }
 
 object Lookup {
+    /** Chave própria da API do Google Books (opcional). Com ela, a quota passa a ser só nossa. */
+    @Volatile var googleKey = ""
+
+    private fun gb(query: String) =
+        "https://www.googleapis.com/books/v1/volumes?$query" + (if (googleKey.isNotBlank()) "&key=${enc(googleKey)}" else "")
+
+    /** O Google recusou a chave (inválida, ou a API não está activada no projecto). */
+    class BadKey : Exception("Chave recusada")
+
+    /** Testa a chave: true = aceite, false = recusada, null = sem internet. */
+    fun testKey(key: String): Boolean? {
+        val (code, _) = fetch("https://www.googleapis.com/books/v1/volumes?q=isbn:9789722018448&key=${enc(key.trim())}")
+        return when (code) { -1 -> null; in 200..299, 429 -> true; else -> false }
+    }
+
     private fun get(url: String): String? = try {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000; c.readTimeout = 15_000
@@ -43,6 +58,9 @@ object Lookup {
         val code = c.responseCode
         code to (if (code in 200..299) c.inputStream.bufferedReader().readText() else null)
     } catch (_: Exception) { -1 to null }
+
+    /** Um 403 com chave pode ser quota esgotada ou chave sem a API activada: pergunta-se ao Google qual. */
+    private fun keyRefused(): Boolean = testKey(googleKey) == false
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
@@ -97,7 +115,7 @@ object Lookup {
 
     suspend fun byIsbn(raw: String): Found? = withContext(Dispatchers.IO) {
         val isbn = cleanIsbn(raw)
-        val g = googleItems(get("https://www.googleapis.com/books/v1/volumes?q=isbn:$isbn")).firstOrNull()
+        val g = googleItems(get(gb("q=isbn:$isbn"))).firstOrNull()
         val ol = if (g == null || g.cover.isBlank() || g.pages == 0) openLibraryIsbn(isbn) else null
         when {
             g == null -> ol
@@ -111,7 +129,7 @@ object Lookup {
     }
 
     suspend fun search(query: String): List<Found> = withContext(Dispatchers.IO) {
-        val g = googleItems(get("https://www.googleapis.com/books/v1/volumes?q=${enc(query)}&maxResults=15"))
+        val g = googleItems(get(gb("q=${enc(query)}&maxResults=15")))
         if (g.isNotEmpty()) return@withContext g
         val json = get("https://openlibrary.org/search.json?q=${enc(query)}&limit=15&fields=title,author_name,isbn,number_of_pages_median,cover_i,first_publish_year,publisher")
             ?: return@withContext emptyList()
@@ -136,7 +154,7 @@ object Lookup {
     suspend fun details(b: Book): String? = withContext(Dispatchers.IO) {
         val q = if (b.isbn.isNotBlank()) "isbn:${b.isbn}"
         else "intitle:${b.title.substringBefore('(').trim()} inauthor:${b.author.substringAfterLast(' ')}"
-        val json = get("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=2") ?: return@withContext null
+        val json = get(gb("q=${enc(q)}&maxResults=2")) ?: return@withContext null
         val items = runCatching { JSONObject(json).optJSONArray("items") }.getOrNull() ?: return@withContext ""
         val v = items.optJSONObject(0)?.optJSONObject("volumeInfo") ?: return@withContext ""
         val cats = v.optJSONArray("categories")?.let { a -> (0 until a.length()).joinToString(" ") { a.getString(it) } } ?: ""
@@ -158,7 +176,7 @@ object Lookup {
         }
         var answered = false
         for (q in queries) {
-            val json = get("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=5") ?: continue
+            val json = get(gb("q=${enc(q)}&maxResults=5")) ?: continue
             answered = true
             googleItems(json).firstOrNull { it.cover.isNotBlank() }?.let { return it.cover }
         }
@@ -198,7 +216,9 @@ object Lookup {
         var googleOk = false
         var cover = ""; var text = ""
         for (q in if (useGoogle) queries else emptyList()) {
-            val (code, json) = fetch("https://www.googleapis.com/books/v1/volumes?q=${enc(q)}&maxResults=3")
+            val (code, json) = fetch(gb("q=${enc(q)}&maxResults=3"))
+            if (code == 400 && googleKey.isNotBlank()) throw BadKey()
+            if (code == 403 && googleKey.isNotBlank() && json == null && keyRefused()) throw BadKey()
             if (code == 429 || code == 403) throw Busy()
             if (code == -1) return null
             if (json == null) continue

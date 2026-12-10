@@ -253,6 +253,41 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             modifier = Modifier.padding(top = 10.dp)
         ) { Text(if (missing > 0) "Procurar agora" else "Tentar outra vez as que faltam") }
 
+        // Chave do Google Books
+        SectionTitle("Chave do Google Books")
+        var bkey by remember { mutableStateOf(prefs.booksKey) }
+        var testing by remember { mutableStateOf(false) }
+        Text(
+            if (prefs.booksKey.isBlank()) "Sem chave, a app partilha com toda a gente um limite muito curto de pedidos ao Google Books. Com uma chave tua (grátis), tens quota própria."
+            else if (Net.keyBad) "O Google recusou a chave guardada. Confirma que a copiaste inteira e que a Books API está activada no projecto."
+            else "A app usa a tua chave nas procuras de capas e categorias.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        OutlinedTextField(
+            bkey, { bkey = it.trim() }, singleLine = true,
+            label = { Text("Chave da API") }, placeholder = { Text("AIza…") },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        )
+        Row(Modifier.padding(top = 8.dp)) {
+            OutlinedButton(enabled = !testing && bkey != prefs.booksKey, onClick = {
+                testing = true
+                scope.launch {
+                    val ok = if (bkey.isBlank()) true else withContext(Dispatchers.IO) { Lookup.testKey(bkey) }
+                    testing = false
+                    when (ok) {
+                        null -> toast("Sem internet para testar a chave")
+                        false -> toast("O Google não aceitou esta chave")
+                        true -> {
+                            prefs.booksKey = bkey; Net.setKey(bkey)
+                            toast(if (bkey.isBlank()) "Chave removida" else "Chave aceite. Vou retomar as procuras")
+                            if (bkey.isNotBlank()) { Categorias.forgetWithoutGoogle(); Covers.forgetWithoutGoogle() }
+                            Categorias.stop(); Covers.stop(); Categorias.start(); Covers.start()
+                        }
+                    }
+                }
+            }) { Text(if (testing) "A testar…" else "Testar e guardar") }
+        }
+
         HorizontalDivider(Modifier.padding(top = 28.dp, bottom = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
         Text("Estante ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.height(24.dp))

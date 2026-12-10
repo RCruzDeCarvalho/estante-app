@@ -19,6 +19,13 @@ import kotlin.coroutines.coroutineContext
  */
 object Net {
     @Volatile var googlePauseUntil = 0L
+    @Volatile var keyBad = false
+    private val hasKey get() = Lookup.googleKey.isNotBlank() && !keyBad
+
+    /** Muda a chave do Google Books: acaba qualquer pausa, para se experimentar logo. */
+    fun setKey(k: String) {
+        Lookup.googleKey = k.trim(); keyBad = false; googlePauseUntil = 0L
+    }
     private val lock = Mutex()
     private var last = 0L
 
@@ -26,7 +33,7 @@ object Net {
 
     /** Espera pela vez, para as duas procuras juntas não passarem de um pedido por segundo e pouco. */
     suspend fun turn() = lock.withLock {
-        val gap = (if (googleOn) 1300L else 600L) - (System.currentTimeMillis() - last)
+        val gap = (if (!googleOn) 600L else if (hasKey) 700L else 1300L) - (System.currentTimeMillis() - last)
         if (gap > 0) delay(gap)
         last = System.currentTimeMillis()
     }
@@ -36,11 +43,21 @@ object Net {
         turn()
         val useGoogle = googleOn
         val e = try { Lookup.enrich(b, useGoogle) } catch (_: Lookup.Busy) {
-            googlePauseUntil = System.currentTimeMillis() + 30 * 60_000L
+            // Sem chave, a quota partilhada volta depressa. Com chave, é a quota do dia que acabou.
+            googlePauseUntil = System.currentTimeMillis() + (if (hasKey) 3 * 3_600_000L else 30 * 60_000L)
             runCatching { Lookup.enrich(b, useGoogle = false) }.getOrNull()
+        } catch (_: Lookup.BadKey) {
+            keyBad = true
+            Lookup.googleKey = ""      // segue sem chave até ser corrigida em Mais
+            runCatching { Lookup.enrich(b, useGoogle) }.getOrNull()
         }
-        status.value = if (googleOn) "À procura no Google Books e no Open Library"
-        else "O Google Books pediu uma pausa. Entretanto, a procurar no Open Library"
+        status.value = when {
+            keyBad -> "O Google não aceitou a tua chave. A procurar sem ela"
+            googleOn && hasKey -> "À procura no Google Books (com a tua chave) e no Open Library"
+            googleOn -> "À procura no Google Books e no Open Library"
+            hasKey -> "A quota de hoje da tua chave acabou. Entretanto, a procurar no Open Library"
+            else -> "O Google Books pediu uma pausa. Entretanto, a procurar no Open Library"
+        }
         return e
     }
 }
@@ -81,6 +98,12 @@ abstract class Pass(private val fileName: String) {
     @Synchronized private fun recentlyTried(id: String): Boolean {
         val t = tries[id] ?: return false
         return t.google || System.currentTimeMillis() - t.at < 24 * 3600_000L
+    }
+
+    /** Esquece os livros procurados só no Open Library, para o Google os ver já (ex.: chave nova). */
+    @Synchronized fun forgetWithoutGoogle() {
+        tries.entries.removeAll { !it.value.google }
+        runCatching { file?.writeText(tries.entries.joinToString("\n") { "${it.key}\t${it.value.at}\t${if (it.value.google) 1 else 0}" }) }
     }
 
     /** O livro precisa desta procura? force = também os que já foram procurados. */

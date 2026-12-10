@@ -179,7 +179,8 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
         )
         val counts = books.groupingBy { it.state(r.me).status }.eachCount()
         Text(
-            "Neste telemóvel, para ${r.meName}: ${counts[St.READ] ?: 0} lidos, ${counts[St.READING] ?: 0} a ler, ${counts[St.TO_READ] ?: 0} por ler.",
+            "Neste telemóvel, para ${r.meName}: ${counts[St.READ] ?: 0} lidos, ${counts[St.READING] ?: 0} a ler, ${counts[St.TO_READ] ?: 0} por ler" +
+                (counts[""]?.let { " e $it sem estado" } ?: "") + (counts[St.DROPPED]?.let { ", $it abandonados" } ?: "") + ". Total: ${books.size}.",
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp)
         )
         if ((counts[St.READ] ?: 0) == 0 && (counts[St.READING] ?: 0) == 0) Text(
@@ -347,7 +348,7 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
             scope.launch {
                 try {
                     val files = Drive.list(prefs)
-                    val res = Drive.merge(files)
+                    val res = Drive.merge(files, r.me)
                     prefs.lastDriveScan = System.currentTimeMillis()
                     showSteps = false
                     toast("${res.files} ficheiros. ${res.added} livros novos, ${res.joined} juntos a livros que já tinhas.")

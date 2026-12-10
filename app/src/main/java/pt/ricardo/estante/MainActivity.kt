@@ -105,6 +105,21 @@ fun App() {
             }
             mp.edit().putInt("migracao", 14).apply()
         }
+        if (mp.getInt("migracao", 0) < 18) {
+            val me = prefs.reader
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                synchronized(Library) {
+                    val now = System.currentTimeMillis()
+                    Library.replaceAll(Library.all.value.map { b ->
+                        val digital = b.files.isNotEmpty() || b.format != Fmt.PAPER
+                        if (!b.deleted && digital && b.state(me).status.isBlank())
+                            b.copy(states = b.states + (me to b.state(me).copy(status = St.TO_READ, updated = now)))
+                        else b
+                    })
+                }
+            }
+            mp.edit().putInt("migracao", 18).apply()
+        }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Classify.classifyMissing() }
         Covers.start()   // capas que faltam, em segundo plano
     }

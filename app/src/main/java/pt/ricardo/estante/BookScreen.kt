@@ -470,8 +470,13 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
         confirmButton = {
             Button(enabled = title.isNotBlank(), onClick = {
                 val clean = Lookup.cleanIsbn(isbn)
+                // Se o título ou o autor mudaram e a categoria não foi escolhida à mão, volta a arrumar
+                val renamed = title.trim() != b.title || author.trim() != b.author
+                val re = if (renamed && !b.catManual) Classify.classify(b.copy(title = title.trim(), author = author.trim())) else null
                 Library.upsert(
                     b.copy(
+                        category = re?.category ?: b.category,
+                        tags = re?.let { (it.tags + b.tags).distinct().take(5) } ?: b.tags,
                         title = title.trim(), author = author.trim(), pages = pages.toIntOrNull() ?: 0,
                         year = year.toIntOrNull() ?: 0, publisher = publisher.trim(), cover = cover.trim(),
                         isbn13 = if (clean.length == 13) clean else b.isbn13.takeIf { clean.isBlank() } ?: "",

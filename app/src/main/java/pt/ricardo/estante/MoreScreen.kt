@@ -213,10 +213,12 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
         job?.let { (done, total) ->
             LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
             val st by Covers.status.collectAsState()
-            Text("$st: $done de $total. Continua mesmo que mudes de ecrã.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            val oo by Covers.othersOnly.collectAsState()
+            Text((if (oo) "Só os de Outros. " else "") + "$st: $done de $total. Continua mesmo que mudes de ecrã.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         }
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (others > 0) OutlinedButton(enabled = job == null, onClick = {
+            val onlyOthersRunning by Covers.othersOnly.collectAsState()
+            if (others > 0) OutlinedButton(enabled = !onlyOthersRunning, onClick = {
                 Covers.start(onlyOthers = true) { scope.launch { toast("Arrumação terminada. Ficaram ${Library.all.value.count { it.category == "Outros" }} em Outros.") } }
             }) { Text("Arrumar os de Outros") }
             TextButton(onClick = {

@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Library.load(this)
+        Covers.init(this)
         enableEdgeToEdge()
         setContent { EstanteTheme { App() } }
     }

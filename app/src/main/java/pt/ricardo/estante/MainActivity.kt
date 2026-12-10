@@ -88,12 +88,15 @@ fun App() {
     var tab by rememberSaveable { mutableStateOf(Tab.SHELF) }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var reading by rememberSaveable { mutableStateOf<String?>(null) }   // "livro|ficheiro"
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val toast: (String) -> Unit = { msg -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) } }
     val reduced = rememberReducedMotion()
 
-    BackHandler(enabled = open != null) { open = null }
+    BackHandler(enabled = open != null && reading == null) { open = null }
+    BackHandler(enabled = reading != null) { reading = null }
+    val openReader: (String, EFile) -> Unit = { bookId, f -> reading = "$bookId|${f.id}" }
 
     CompositionLocalProvider(LocalReaders provides readers, LocalToast provides toast) {
         Box(Modifier.fillMaxSize()) {
@@ -128,7 +131,7 @@ fun App() {
                 ) { t ->
                     when (t) {
                         Tab.SHELF -> LibraryScreen(books, onOpen = { open = it }, onAdd = { adding = true })
-                        Tab.READING -> ReadingScreen(books, onOpen = { open = it })
+                        Tab.READING -> ReadingScreen(books, onOpen = { open = it }, onRead = openReader)
                         Tab.NUMBERS -> StatsScreen(books, onOpen = { open = it })
                         Tab.MORE -> MoreScreen(books, prefs, onOpen = { open = it }, onReadersChanged = { readerVersion++ })
                     }
@@ -143,7 +146,14 @@ fun App() {
             ) {
                 val id = remember { mutableStateOf(open) }
                 if (open != null) id.value = open
-                id.value?.let { BookScreen(it, onClose = { open = null }) }
+                id.value?.let { bid -> BookScreen(bid, onClose = { open = null }, onRead = { f -> openReader(bid, f) }) }
+            }
+
+            reading?.let { key ->
+                val bid = key.substringBefore('|'); val fid = key.substringAfter('|')
+                val f = Library.get(bid)?.files?.firstOrNull { it.id == fid }
+                if (f == null) reading = null
+                else androidx.compose.runtime.key(key) { ReaderScreen(bid, f, onClose = { reading = null }) }
             }
 
             if (adding) AddBookSheet(

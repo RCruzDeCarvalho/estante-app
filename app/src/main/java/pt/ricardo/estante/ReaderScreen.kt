@@ -1,0 +1,415 @@
+@file:OptIn(kotlinx.coroutines.FlowPreview::class)
+
+package pt.ricardo.estante
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.TextDecrease
+import androidx.compose.material.icons.outlined.TextIncrease
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Cores de leitura: papel, sépia e noite. */
+private data class ReadTheme(val id: String, val bg: Color, val fg: Color, val link: Color, val label: String)
+
+private val themes = listOf(
+    ReadTheme("papel", Color(0xFFFBF7EE), Color(0xFF24211C), Color(0xFF2F4A3A), "Papel"),
+    ReadTheme("sepia", Color(0xFFF1E4C9), Color(0xFF3B2F1E), Color(0xFF7A4A1E), "Sépia"),
+    ReadTheme("noite", Color(0xFF15140F), Color(0xFFD9D2C3), Color(0xFF9DBFA8), "Noite")
+)
+
+private fun hex(c: Color) = "#%06X".format(c.toArgb() and 0xFFFFFF)
+
+/** Leitor de livros digitais. A cópia local já tem de estar descarregada. */
+@Composable
+fun ReaderScreen(bookId: String, file: EFile, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val r = LocalReaders.current
+    val b = Library.get(bookId)
+    if (b == null) { LaunchedEffect(Unit) { onClose() }; return }
+
+    // Abrir um livro conta como começar a lê-lo
+    LaunchedEffect(bookId) {
+        val s = b.state(r.me).status
+        if (s != St.READING && s != St.READ) Library.updateState(bookId, r.me) { it.copy(status = St.READING, started = it.started.ifBlank { today() }) }
+    }
+    if (file.ext == "pdf") PdfReader(b, file, onClose) else WebReader(b, file, onClose)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val r = LocalReaders.current
+    val toast = LocalToast.current
+    val prefs = remember { Prefs(ctx) }
+    val scope = rememberCoroutineScope()
+
+    val chapters by produceState<Result<List<Chapter>>?>(null, file.id) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { Ebooks.prepare(Shelf.file(ctx, file), file.ext, Shelf.prepared(ctx, file)) }
+        }
+    }
+    val saved = b.state(r.me).epos
+    var chapter by remember { mutableIntStateOf(saved.substringBefore(':').toIntOrNull() ?: 0) }
+    var startFrac by remember { mutableFloatStateOf(saved.substringAfter(':', "0").toFloatOrNull() ?: 0f) }
+    var frac by remember { mutableFloatStateOf(startFrac) }
+    var bars by remember { mutableStateOf(true) }
+    var toc by remember { mutableStateOf(false) }
+    var atEnd by remember { mutableStateOf(false) }
+    var font by remember { mutableIntStateOf(prefs.fontScale) }
+    var theme by remember { mutableStateOf(themes.firstOrNull { it.id == prefs.readerTheme } ?: themes[0]) }
+    var web by remember { mutableStateOf<WebView?>(null) }
+
+    val list = chapters?.getOrNull()
+    val total = list?.sumOf { it.size.coerceAtLeast(1) }?.toFloat() ?: 1f
+    val pct = if (list.isNullOrEmpty()) 0 else (((list.take(chapter).sumOf { it.size.coerceAtLeast(1) } + list[chapter.coerceIn(0, list.size - 1)].size * frac) / total) * 100).toInt().coerceIn(0, 100)
+
+    // Guardar a posição sem escrever a cada pixel
+    LaunchedEffect(Unit) {
+        snapshotFlow { Triple(chapter, frac, pct) }.debounce(1200).collect { (c, f, p) ->
+            Library.updateState(b.id, r.me) { s ->
+                s.copy(epos = "$c:${"%.4f".format(java.util.Locale.ROOT, f)}", pct = p, page = if (b.pages > 0) b.pages * p / 100 else s.page)
+            }
+        }
+    }
+
+    fun css(): String {
+        val t = theme
+        return ("html,body{background:${hex(t.bg)} !important;color:${hex(t.fg)} !important}" +
+            "body{margin:0 auto !important;padding:28px 22px 120px !important;max-width:38em;font-family:Georgia,'Noto Serif',serif !important;" +
+            "line-height:1.6 !important;-webkit-text-size-adjust:none}" +
+            "body *{background-color:transparent !important;color:inherit !important;max-width:100%}" +
+            "p{line-height:1.6 !important;margin:0 0 .8em !important}" +
+            "img,svg{max-width:100% !important;height:auto !important}" +
+            "a{color:${hex(t.link)} !important}").replace("'", "\\'")
+    }
+
+    fun styleJs(restore: Float?) = """
+        (function(){
+          var s=document.getElementById('estante-css');
+          if(!s){s=document.createElement('style');s.id='estante-css';(document.head||document.documentElement).appendChild(s);}
+          s.textContent='${css()}';
+          if(!window.__est){
+            window.__est=1;
+            var t=null;
+            window.addEventListener('scroll',function(){ if(t)return; t=setTimeout(function(){t=null;
+              var m=document.documentElement.scrollHeight-innerHeight; Est.pos(m>0?scrollY/m:1, scrollY>=m-4);},250);});
+            document.addEventListener('click',function(e){ if(e.target.closest&&e.target.closest('a'))return;
+              var x=e.clientX/innerWidth; Est.tap(x<0.28?-1:(x>0.72?1:0)); });
+          }
+          ${if (restore != null) "var m=document.documentElement.scrollHeight-innerHeight; window.scrollTo(0, m*$restore);" else ""}
+          var m2=document.documentElement.scrollHeight-innerHeight; Est.pos(m2>0?scrollY/m2:1, scrollY>=m2-4);
+          Est.ready();
+        })();
+    """.trimIndent()
+
+    fun turn(dir: Int) = web?.evaluateJavascript(
+        """(function(){var h=innerHeight-64;var m=document.documentElement.scrollHeight-innerHeight;
+           if($dir>0){ if(scrollY>=m-4){Est.next();} else {scrollBy(0,h);} }
+           else { if(scrollY<=4){Est.prev();} else {scrollBy(0,-h);} } })();""", null
+    )
+
+    var shown by remember { mutableStateOf(false) }
+
+    fun load(i: Int, at: Float) {
+        val l = list ?: return
+        if (i !in l.indices) return
+        chapter = i; startFrac = at; shown = false; atEnd = false
+        web?.loadUrl(File(Shelf.prepared(ctx, file), l[i].path).toURI().toString())
+    }
+
+    Box(Modifier.fillMaxSize().background(theme.bg)) {
+        when {
+            chapters == null -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = theme.link)
+                Text("A preparar o livro…", color = theme.fg, modifier = Modifier.padding(top = 12.dp))
+            }
+            list == null -> Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Não consegui abrir este livro", style = MaterialTheme.typography.titleMedium, color = theme.fg)
+                Text(chapters?.exceptionOrNull()?.message ?: "", color = theme.fg, modifier = Modifier.padding(top = 8.dp))
+                TextButton(onClick = onClose) { Text("Voltar") }
+            }
+            else -> AndroidView(
+                modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .then(Modifier),
+                factory = { c ->
+                    WebView(c).apply {
+                        setBackgroundColor(theme.bg.toArgb())
+                        alpha = 0f
+                        settings.javaScriptEnabled = true
+                        @Suppress("DEPRECATION")
+                        settings.allowFileAccess = true
+                        settings.textZoom = font
+                        settings.builtInZoomControls = false
+                        addJavascriptInterface(object {
+                            @JavascriptInterface fun pos(f: Float, end: Boolean) { post { frac = f.coerceIn(0f, 1f); atEnd = end && chapter == list.size - 1 } }
+                            @JavascriptInterface fun tap(d: Int) { post { if (d == 0) bars = !bars else { bars = false; turn(d) } } }
+                            @JavascriptInterface fun next() { post { if (chapter < list.size - 1) load(chapter + 1, 0f) else atEnd = true } }
+                            @JavascriptInterface fun prev() { post { if (chapter > 0) load(chapter - 1, 1f) } }
+                            @JavascriptInterface fun ready() { post { if (!shown) { shown = true; animate().alpha(1f).setDuration(160).start() } } }
+                        }, "Est")
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView, url: String) {
+                                view.evaluateJavascript(styleJs(startFrac), null)
+                            }
+                            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                                val u = req.url
+                                if (u.scheme != "file") return true   // links externos não se abrem dentro do livro
+                                val path = u.path ?: return true
+                                val base = Shelf.prepared(ctx, file).canonicalPath + "/"
+                                val rel = File(path).canonicalPath.removePrefix(base)
+                                val i = list.indexOfFirst { it.path == rel }
+                                if (i >= 0 && i != chapter) { load(i, 0f); return true }
+                                return false
+                            }
+                        }
+                        web = this
+                        loadUrl(File(Shelf.prepared(ctx, file), list[chapter.coerceIn(0, list.size - 1)].path).toURI().toString())
+                        alpha = 0f
+                    }
+                },
+                update = { v -> v.settings.textZoom = font }
+            )
+        }
+
+        // Barras: aparecem e desaparecem com um toque no meio do ecrã
+        AnimatedVisibility(bars, enter = fadeIn(tween(160)), exit = fadeOut(tween(120)), modifier = Modifier.align(Alignment.TopCenter)) {
+            Surface(color = theme.bg.copy(alpha = 0.96f), contentColor = theme.fg) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Fechar o livro") }
+                    Column(Modifier.weight(1f)) {
+                        Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        list?.getOrNull(chapter)?.let { Text(it.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    IconButton(onClick = { toc = true }) { Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, "Capítulos") }
+                }
+            }
+        }
+        AnimatedVisibility(bars || atEnd, enter = fadeIn(tween(160)), exit = fadeOut(tween(120)), modifier = Modifier.align(Alignment.BottomCenter)) {
+            Surface(color = theme.bg.copy(alpha = 0.96f), contentColor = theme.fg) {
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    if (atEnd) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                        Text("Chegaste ao fim.", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Button(onClick = {
+                            Library.updateState(b.id, r.me) { it.copy(status = St.READ, finished = today(), readCount = it.readCount + 1, pct = 100) }
+                            if (prefs.removeWhenRead) scope.launch {
+                                delay(300)
+                                withContext(Dispatchers.IO) { Library.get(b.id)?.let { Shelf.remove(ctx, it) } }
+                            }
+                            toast(if (prefs.removeWhenRead) "Marcado como lido. A cópia saiu do telemóvel." else "Marcado como lido")
+                            onClose()
+                        }) { Text("Marcar como lido") }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("$pct%", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(48.dp))
+                        Text(if (list != null) "Capítulo ${chapter + 1} de ${list.size}" else "", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { font = (font - 10).coerceAtLeast(70); prefs.fontScale = font }) { Icon(Icons.Outlined.TextDecrease, "Letra mais pequena") }
+                        IconButton(onClick = { font = (font + 10).coerceAtMost(220); prefs.fontScale = font }) { Icon(Icons.Outlined.TextIncrease, "Letra maior") }
+                        IconButton(onClick = {
+                            theme = themes[(themes.indexOf(theme) + 1) % themes.size]; prefs.readerTheme = theme.id
+                            web?.setBackgroundColor(theme.bg.toArgb())
+                            web?.evaluateJavascript(styleJs(null), null)
+                        }) { Icon(Icons.Outlined.Contrast, "Cores: ${theme.label}") }
+                    }
+                }
+            }
+        }
+    }
+
+    if (toc && list != null) {
+        ModalBottomSheet(onDismissRequest = { toc = false }) {
+            val st = rememberLazyListState(initialFirstVisibleItemIndex = (chapter - 3).coerceAtLeast(0))
+            LazyColumn(state = st, modifier = Modifier.padding(bottom = 24.dp)) {
+                itemsIndexed(list) { i, c ->
+                    ListItem(
+                        headlineContent = { Text(c.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        colors = ListItemDefaults.colors(
+                            containerColor = if (i == chapter) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+                        ),
+                        modifier = Modifier.clickable { toc = false; load(i, 0f) }
+                    )
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            Library.updateState(b.id, r.me) { s -> s.copy(epos = "$chapter:${"%.4f".format(java.util.Locale.ROOT, frac)}", pct = pct) }
+            web?.destroy()
+        }
+    }
+}
+
+// ---------- PDF ----------
+
+private class PdfDoc(f: File) {
+    private val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+    private val renderer = PdfRenderer(fd)
+    private val lock = Mutex()
+    val count = renderer.pageCount
+    val ratios = FloatArray(count) { 1.414f }
+
+    init {
+        // Proporções das primeiras páginas, para a lista não saltar ao desenhar
+        for (i in 0 until minOf(count, 400)) renderer.openPage(i).use { ratios[i] = it.height.toFloat() / it.width }
+        if (count > 400) for (i in 400 until count) ratios[i] = ratios[0]
+    }
+
+    suspend fun render(i: Int, width: Int): Bitmap = lock.withLock {
+        withContext(Dispatchers.IO) {
+            renderer.openPage(i).use { p ->
+                val h = (width * p.height.toFloat() / p.width).toInt().coerceAtLeast(1)
+                val bmp = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(android.graphics.Color.WHITE)
+                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bmp
+            }
+        }
+    }
+
+    fun close() { runCatching { renderer.close(); fd.close() } }
+}
+
+@Composable
+private fun PdfReader(b: Book, file: EFile, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val r = LocalReaders.current
+    val prefs = remember { Prefs(ctx) }
+    val doc by produceState<Result<PdfDoc>?>(null, file.id) {
+        value = withContext(Dispatchers.IO) { runCatching { PdfDoc(Shelf.file(ctx, file)) } }
+    }
+    var night by remember { mutableStateOf(prefs.readerTheme == "noite") }
+    var bars by remember { mutableStateOf(true) }
+    val startPage = b.state(r.me).epos.removePrefix("p:").toIntOrNull() ?: 0
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = startPage)
+    val widthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }
+
+    DisposableEffect(doc) { onDispose { doc?.getOrNull()?.close() } }
+
+    val d = doc?.getOrNull()
+    LaunchedEffect(d) {
+        if (d == null) return@LaunchedEffect
+        snapshotFlow { list.firstVisibleItemIndex }.debounce(1000).collect { p ->
+            val pct = ((p + 1) * 100 / d.count.coerceAtLeast(1)).coerceIn(0, 100)
+            Library.updateState(b.id, r.me) { s -> s.copy(epos = "p:$p", pct = pct, page = if (b.pages > 0) b.pages * pct / 100 else p + 1) }
+        }
+    }
+
+    val invert = remember { ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) }
+
+    Box(Modifier.fillMaxSize().background(if (night) Color(0xFF15140F) else Color(0xFFE9E4DA))) {
+        when {
+            doc == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            d == null -> Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Não consegui abrir este PDF", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = onClose) { Text("Voltar") }
+            }
+            else -> LazyColumn(
+                state = list, verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxSize().statusBarsPadding().clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { bars = !bars }
+            ) {
+                items(d.count) { i ->
+                    val bmp by produceState<Bitmap?>(null, i) { value = runCatching { d.render(i, widthPx) }.getOrNull() }
+                    Box(Modifier.fillMaxWidth().aspectRatio(1f / d.ratios[i]).background(Color.White)) {
+                        bmp?.let { Image(it.asImageBitmap(), "Página ${i + 1}", contentScale = ContentScale.FillWidth, colorFilter = if (night) invert else null, modifier = Modifier.fillMaxSize()) }
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(bars, enter = fadeIn(tween(160)), exit = fadeOut(tween(120)), modifier = Modifier.align(Alignment.TopCenter)) {
+            Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Fechar o livro") }
+                    Column(Modifier.weight(1f)) {
+                        Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (d != null) Text("Página ${list.firstVisibleItemIndex + 1} de ${d.count}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { night = !night; prefs.readerTheme = if (night) "noite" else "papel" }) { Icon(Icons.Outlined.Contrast, "Modo noite") }
+                }
+            }
+        }
+    }
+}
+
+private inline fun <T> PdfRenderer.Page.use(block: (PdfRenderer.Page) -> T): T = try { block(this) } finally { close() }

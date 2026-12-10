@@ -46,8 +46,13 @@ data class RState(
     val readCount: Int = 0,
     val page: Int = 0,             // página actual, para "a ler"
     val review: String = "",
+    val pct: Int = 0,              // progresso no livro digital, 0..100
+    val epos: String = "",         // posição no livro digital ("3:0.42" = capítulo 3, 42 %; "p:57" = página 57 do PDF)
     val updated: Long = 0L
 )
+
+/** Um ficheiro do livro na pasta Books do Google Drive (só se lê, nunca se altera). */
+data class EFile(val id: String, val name: String, val size: Long, val ext: String, val path: String = "")
 
 data class Loan(val to: String, val since: String)
 
@@ -72,6 +77,7 @@ data class Book(
     val notes: String = "",
     val quotes: List<Quote> = emptyList(),
     val loan: Loan? = null,
+    val files: List<EFile> = emptyList(),
     val states: Map<String, RState> = emptyMap(),   // leitor -> estado
     val updated: Long = 0L,
     val deleted: Boolean = false
@@ -105,17 +111,19 @@ object Json {
     fun state(s: RState) = JSONObject()
         .put("status", s.status).put("rating", s.rating).put("started", s.started)
         .put("finished", s.finished).put("readCount", s.readCount).put("page", s.page)
-        .put("review", s.review).put("updated", s.updated)
+        .put("review", s.review).put("pct", s.pct).put("epos", s.epos).put("updated", s.updated)
 
     fun state(o: JSONObject) = RState(
         status = o.optString("status"), rating = o.optInt("rating"), started = o.optString("started"),
         finished = o.optString("finished"), readCount = o.optInt("readCount"), page = o.optInt("page"),
-        review = o.optString("review"), updated = o.optLong("updated")
+        review = o.optString("review"), pct = o.optInt("pct"), epos = o.optString("epos"), updated = o.optLong("updated")
     )
 
     fun book(b: Book): JSONObject {
         val st = JSONObject()
         b.states.forEach { (k, v) -> st.put(k, state(v)) }
+        val fs = JSONArray()
+        b.files.forEach { fs.put(JSONObject().put("id", it.id).put("name", it.name).put("size", it.size).put("ext", it.ext).put("path", it.path)) }
         val q = JSONArray()
         b.quotes.forEach { q.put(JSONObject().put("t", it.t).put("text", it.text).put("page", it.page)) }
         return JSONObject()
@@ -126,7 +134,7 @@ object Json {
             .put("shelves", JSONArray(b.shelves)).put("goodreadsId", b.goodreadsId)
             .put("added", b.added).put("notes", b.notes).put("quotes", q)
             .put("loan", b.loan?.let { JSONObject().put("to", it.to).put("since", it.since) } ?: JSONObject.NULL)
-            .put("states", st).put("updated", b.updated).put("deleted", b.deleted)
+            .put("files", fs).put("states", st).put("updated", b.updated).put("deleted", b.deleted)
     }
 
     fun book(o: JSONObject): Book {
@@ -136,6 +144,9 @@ object Json {
         val qs = o.optJSONArray("quotes")?.let { a ->
             (0 until a.length()).map { a.getJSONObject(it) }.map { Quote(it.optLong("t"), it.optString("text"), it.optInt("page")) }
         } ?: emptyList()
+        val fs = o.optJSONArray("files")?.let { a ->
+            (0 until a.length()).map { a.getJSONObject(it) }.map { EFile(it.optString("id"), it.optString("name"), it.optLong("size"), it.optString("ext"), it.optString("path")) }
+        } ?: emptyList()
         val loan = o.optJSONObject("loan")?.let { Loan(it.optString("to"), it.optString("since")) }
         return Book(
             id = o.getString("id"), title = o.optString("title"), author = o.optString("author"),
@@ -143,7 +154,7 @@ object Json {
             year = o.optInt("year"), publisher = o.optString("publisher"), cover = o.optString("cover"),
             format = o.optString("format", Fmt.PAPER), owned = o.optBoolean("owned", true),
             location = o.optString("location"), shelves = sh, goodreadsId = o.optString("goodreadsId"),
-            added = o.optString("added"), notes = o.optString("notes"), quotes = qs, loan = loan,
+            added = o.optString("added"), notes = o.optString("notes"), quotes = qs, loan = loan, files = fs,
             states = st, updated = o.optLong("updated"), deleted = o.optBoolean("deleted")
         )
     }
@@ -256,6 +267,38 @@ class Prefs(c: Context) {
     var syncError: String?
         get() = p.getString("sync_error", null)
         set(v) { p.edit().putString("sync_error", v).apply() }
+
+    // Livros digitais
+    var scriptUrl: String
+        get() = p.getString("script_url", "")!!
+        set(v) { p.edit().putString("script_url", v.trim()).apply() }
+
+    val scriptKey: String
+        get() = p.getString("script_key", null) ?: run {
+            val chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            val k = (1..28).map { chars[kotlin.random.Random.nextInt(chars.length)] }.joinToString("")
+            p.edit().putString("script_key", k).apply(); k
+        }
+
+    var driveFolder: String
+        get() = p.getString("drive_folder", "15j0jbhEDh-Kl6oar7zBTsC4qtvgVbD5u")!!
+        set(v) { p.edit().putString("drive_folder", v.trim()).apply() }
+
+    var lastDriveScan: Long
+        get() = p.getLong("last_drive_scan", 0L)
+        set(v) { p.edit().putLong("last_drive_scan", v).apply() }
+
+    var removeWhenRead: Boolean
+        get() = p.getBoolean("remove_when_read", true)
+        set(v) { p.edit().putBoolean("remove_when_read", v).apply() }
+
+    var fontScale: Int
+        get() = p.getInt("font_scale", 100)
+        set(v) { p.edit().putInt("font_scale", v).apply() }
+
+    var readerTheme: String
+        get() = p.getString("reader_theme", "papel")!!
+        set(v) { p.edit().putString("reader_theme", v).apply() }
 
     var lastImport: Long
         get() = p.getLong("last_import", 0L)

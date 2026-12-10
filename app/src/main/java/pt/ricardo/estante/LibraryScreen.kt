@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import java.text.Normalizer
 
 private enum class Filter(val label: String) {
-    ALL("Todos"), TO_READ("Por ler"), READING("A ler"), READ("Lidos"), LENT("Emprestados"), OTHER("Lidos pela outra pessoa")
+    ALL("Todos"), TO_READ("Por ler"), READING("A ler"), READ("Lidos"), LENT("Emprestados"), DIGITAL("No Drive"), OTHER("Lidos pela outra pessoa")
 }
 
 private enum class Sort(val label: String) {
@@ -81,6 +81,7 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                     Filter.READING -> s == St.READING
                     Filter.READ -> s == St.READ
                     Filter.LENT -> b.loan != null
+                    Filter.DIGITAL -> b.files.isNotEmpty()
                     Filter.OTHER -> b.state(r.other).status == St.READ
                 }
             }

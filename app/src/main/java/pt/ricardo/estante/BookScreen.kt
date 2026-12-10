@@ -80,7 +80,7 @@ import java.time.ZoneOffset
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun BookScreen(id: String, onClose: () -> Unit) {
+fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
     val all by Library.all.collectAsState()
     val b = remember(all, id) { all.firstOrNull { it.id == id && !it.deleted } }
     if (b == null) { LaunchedEffect(Unit) { onClose() }; return }
@@ -115,6 +115,9 @@ fun BookScreen(id: String, onClose: () -> Unit) {
             }
         }
         if (st == St.READ && !wasRead) {
+            if (b.files.isNotEmpty() && Prefs(ctx).removeWhenRead) scope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Shelf.remove(ctx, b) }
+            }
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             val year = LocalDate.now().year
             val n = Insights.year(Library.all.value, r.me, year).books
@@ -251,6 +254,8 @@ fun BookScreen(id: String, onClose: () -> Unit) {
                         }
                     }
                 }
+
+                if (b.files.isNotEmpty()) EbookBlock(b, s, onRead)
 
                 // Em casa
                 SectionTitle("Em casa")
@@ -473,5 +478,65 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
             }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDone) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun EbookBlock(b: Book, s: RState, onRead: (EFile) -> Unit) {
+    val ctx = LocalContext.current
+    val toast = LocalToast.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { Prefs(ctx) }
+    val best = Shelf.best(b) ?: return
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var version by remember { mutableStateOf(0) }
+    val local = remember(b.files, version, progress) { Shelf.has(ctx, best) }
+    val used = remember(b.files, version, progress) { Shelf.bytesFor(ctx, b) }
+
+    SectionTitle("Livro digital")
+    when {
+        !Shelf.canRead(best) -> Text(
+            "Está no Drive em ${best.ext.uppercase()}, um formato que a Estante ainda não abre.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        progress != null -> Column {
+            androidx.compose.material3.LinearProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth())
+            Text("A descarregar… ${((progress ?: 0f) * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+        }
+        local -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { onRead(best) }) {
+                Text(if (s.pct in 1..99) "Continuar (${s.pct}%)" else "Ler")
+            }
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = {
+                scope.launch {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Shelf.remove(ctx, b) }
+                    version++
+                    toast("Saiu do telemóvel. O original continua no Drive.")
+                }
+            }) { Text("Tirar do telemóvel · ${megas(used)}") }
+        }
+        else -> Button(onClick = {
+            progress = 0f
+            scope.launch {
+                try {
+                    Drive.download(prefs, best, Shelf.file(ctx, best)) { p -> scope.launch { progress = p } }
+                    progress = null; version++
+                    onRead(best)
+                } catch (e: Exception) {
+                    progress = null
+                    toast(e.message ?: "Não consegui descarregar")
+                }
+            }
+        }) { Text("Descarregar e ler · ${megas(best.size)}") }
+    }
+    Text(
+        (if (Shelf.onSdCard(ctx)) "A cópia para ler fica no cartão SD. " else "Não encontrei cartão SD, por isso a cópia fica na memória do telemóvel. ") +
+            "O ficheiro original no Drive nunca é alterado nem apagado.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)
+    )
+    if (b.files.size > 1) Text(
+        "No Drive: " + b.files.joinToString(" · ") { it.ext.uppercase() + " " + megas(it.size) },
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 4.dp)
     )
 }

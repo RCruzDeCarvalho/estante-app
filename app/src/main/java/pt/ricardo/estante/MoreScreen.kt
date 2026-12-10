@@ -165,6 +165,10 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             }
         }
 
+        // Livros digitais
+        SectionTitle("Livros digitais no Google Drive")
+        DriveBlock(prefs, onDone = { refresh++ })
+
         // Goodreads
         SectionTitle("Goodreads")
         Text(
@@ -243,3 +247,103 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
 
 @Composable
 private fun key(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }
+
+@Composable
+private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val toast = LocalToast.current
+    val scope = rememberCoroutineScope()
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    var url by remember { mutableStateOf(prefs.scriptUrl) }
+    var folder by remember { mutableStateOf(prefs.driveFolder) }
+    var scanning by remember { mutableStateOf(false) }
+    var showSteps by remember { mutableStateOf(prefs.scriptUrl.isBlank()) }
+    var used by remember { mutableStateOf(Shelf.used(ctx)) }
+    var removeWhenRead by remember { mutableStateOf(prefs.removeWhenRead) }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    Text(
+        "A app junta à estante os livros da tua pasta Books. Para ler, descarrega uma cópia para o telemóvel, " +
+            "que depois podes tirar. O Drive só é lido: nada lá é alterado, movido ou apagado.",
+        style = MaterialTheme.typography.bodyMedium
+    )
+    if (showSteps) Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Ligar uma vez (5 minutos, no computador)", style = MaterialTheme.typography.titleSmall)
+            listOf(
+                "1. Abre script.google.com e cria um projecto novo.",
+                "2. Copia o script e cola-o no lugar do código que lá está.",
+                "3. Em Definições do projecto, activa \"Mostrar o ficheiro de manifesto appsscript.json\". Abre esse ficheiro e cola o manifesto. É ele que limita o script a só leitura.",
+                "4. Escolhe a função autorizar, carrega em Executar e aceita.",
+                "5. Implementar › Nova implementação › Aplicação Web. Executar como tu, acesso a qualquer pessoa. Copia o URL e cola-o aqui em baixo."
+            ).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(Drive.script(prefs))); toast("Script copiado") }) { Text("Copiar script") }
+                OutlinedButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(Drive.manifest)); toast("Manifesto copiado") }) { Text("Copiar manifesto") }
+            }
+        }
+    } else TextButton(onClick = { showSteps = true }) { Text("Ver como se liga") }
+
+    OutlinedTextField(
+        url, { url = it; prefs.scriptUrl = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
+        label = { Text("URL da aplicação Web do script") }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+    )
+    OutlinedTextField(
+        folder, { folder = it; prefs.driveFolder = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
+        label = { Text("Pasta do Drive (id)") },
+        supportingText = { Text("Se mudares a pasta, copia o script outra vez.") },
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+    )
+    if (prefs.lastDriveScan > 0) Text("Última vez " + DateUtils.getRelativeTimeSpanString(prefs.lastDriveScan).toString().lowercase(),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Button(
+        enabled = !scanning && url.startsWith("https://"),
+        onClick = {
+            scanning = true
+            scope.launch {
+                try {
+                    val files = Drive.list(prefs)
+                    val res = Drive.merge(files)
+                    prefs.lastDriveScan = System.currentTimeMillis()
+                    showSteps = false
+                    toast("${res.files} ficheiros. ${res.added} livros novos, ${res.joined} juntos a livros que já tinhas.")
+                    onDone()
+                    Sync.run(ctx)
+                } catch (e: Exception) {
+                    toast(e.message ?: "Não consegui ler a pasta")
+                }
+                scanning = false
+            }
+        },
+        modifier = Modifier.padding(top = 8.dp)
+    ) {
+        if (scanning) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(10.dp)) }
+        Text(if (scanning) "A ler a pasta…" else "Juntar os livros do Drive")
+    }
+
+    Text(
+        (if (Shelf.onSdCard(ctx)) "Cópias para ler, no cartão SD: " else "Cópias para ler, na memória do telemóvel (sem cartão SD): ") + megas(used),
+        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp)
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text("Tirar a cópia do telemóvel quando marco um livro como lido", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = removeWhenRead, onCheckedChange = { removeWhenRead = it; prefs.removeWhenRead = it })
+    }
+    if (used > 0) TextButton(onClick = { confirmClear = true }) { Text("Tirar todas as cópias do telemóvel") }
+
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Tirar todas as cópias?") },
+        text = { Text("Apaga só as cópias guardadas neste telemóvel (${megas(used)}). Os ficheiros no Google Drive ficam como estão, e podes voltar a descarregar quando quiseres.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmClear = false
+                scope.launch {
+                    withContext(Dispatchers.IO) { Shelf.removeAll(ctx) }
+                    used = Shelf.used(ctx); toast("Cópias tiradas do telemóvel")
+                }
+            }) { Text("Tirar") }
+        },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancelar") } }
+    )
+}

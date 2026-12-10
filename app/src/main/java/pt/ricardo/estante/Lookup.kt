@@ -28,7 +28,7 @@ object Lookup {
     private fun get(url: String): String? = try {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000; c.readTimeout = 15_000
-        c.setRequestProperty("User-Agent", "Estante/0.1 (app pessoal)")
+        c.setRequestProperty("User-Agent", "Estante (app pessoal)")
         if (c.responseCode in 200..299) c.inputStream.bufferedReader().readText() else null
     } catch (_: Exception) { null }
 

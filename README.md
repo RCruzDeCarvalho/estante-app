@@ -12,6 +12,8 @@ App Android do Ricardo e da Leonor para a biblioteca lá de casa. Faz o que o Go
 - **Números.** Meta anual, livros por mês, páginas, o mais longo e o mais curto, autores preferidos, distribuição das notas, livros lidos pelos dois e o que está à espera há mais tempo.
 - **Citações e notas** em cada livro.
 - **Goodreads nos dois sentidos.** Importa o CSV de exportação as vezes que se quiser, sem duplicar e sem desfazer o que foi marcado na app. Exporta no formato que o Goodreads aceita.
+- **Leitor de livros digitais.** Junta à estante os livros da pasta Books do Google Drive (EPUB, MOBI, PDF e TXT abrem na app). Para ler, descarrega uma cópia para o cartão SD (ou para a memória, se não houver cartão), que depois se pode tirar, sozinha ao marcar como lido ou à mão. Letra ajustável, cores papel, sépia e noite, índice de capítulos e posição guardada.
+- **O Drive só é lido.** Um Google Apps Script na conta do Ricardo, limitado a `drive.readonly` pelo manifesto, lista a pasta e dá à app um token de leitura. A app só faz pedidos GET e só apaga ficheiros dentro da sua própria pasta no telemóvel.
 - **Sincronização** entre os dois telemóveis através de um ficheiro JSON no Google Drive, que serve também de cópia de segurança. Sincroniza ao abrir e ao sair da app.
 
 ## Instalar

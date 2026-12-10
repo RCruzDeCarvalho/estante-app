@@ -51,7 +51,8 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 @Composable
-fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit) {
+fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit, onRead: (String, EFile) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val r = LocalReaders.current
     val toast = LocalToast.current
     val haptic = LocalHapticFeedback.current
@@ -84,8 +85,8 @@ fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit) {
                         Text(b.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(b.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         Spacer(Modifier.height(8.dp))
-                        if (b.pages > 0) {
-                            val f = (s.page.toFloat() / b.pages).coerceIn(0f, 1f)
+                        if (b.pages > 0 || s.pct > 0) {
+                            val f = if (s.pct > 0) s.pct / 100f else (s.page.toFloat() / b.pages).coerceIn(0f, 1f)
                             LinearProgressIndicator(
                                 progress = { f }, modifier = Modifier.fillMaxWidth().height(6.dp),
                                 color = MaterialTheme.colorScheme.secondary, trackColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -93,13 +94,15 @@ fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit) {
                             )
                             val since = parseDay(s.started)?.let { ChronoUnit.DAYS.between(it, LocalDate.now()) }
                             Text(
-                                "p. ${s.page} de ${b.pages}" + (since?.let { if (it > 0) " · há $it dias" else " · desde hoje" } ?: ""),
+                                (if (s.pct > 0) "${s.pct}%" else "p. ${s.page} de ${b.pages}") + (since?.let { if (it > 0) " · há $it dias" else " · desde hoje" } ?: ""),
                                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp)
                             )
                         }
                     }
-                    TextButton(onClick = { pageFor = b }) { Text("Página") }
+                    val ef = Shelf.best(b)?.takeIf { Shelf.canRead(it) && Shelf.has(ctx, it) }
+                    if (ef != null) TextButton(onClick = { onRead(b.id, ef) }) { Text("Ler") }
+                    else TextButton(onClick = { pageFor = b }) { Text("Página") }
                 }
             }
         }

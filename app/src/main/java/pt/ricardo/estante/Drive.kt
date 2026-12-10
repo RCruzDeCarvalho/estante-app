@@ -28,9 +28,10 @@ object Drive {
     private val ebookExt = setOf("epub", "mobi", "azw", "azw3", "prc", "pdf", "djvu", "cbr", "cbz", "fb2", "txt", "rtf", "doc", "docx", "lit")
 
     fun script(prefs: Prefs): String = """
-// Estante: dá à app acesso SÓ DE LEITURA à pasta de livros do Google Drive.
-// Este script não altera, não move e não apaga nada. O manifesto (appsscript.json)
-// limita-o a "drive.readonly", por isso nem conseguiria apagar, mesmo que quisesse.
+// Estante (versão 2): dá à app acesso de LEITURA à pasta de livros do Google Drive.
+// O manifesto (appsscript.json) limita-o a "drive.readonly" e "drive.file".
+// drive.file só deixa escrever em ficheiros criados por este script (as conversões
+// de PDF para EPUB, numa pasta própria). Nos teus ficheiros, nada pode ser alterado ou apagado.
 const TOKEN = '${prefs.scriptKey}';
 const FOLDER_ID = '${prefs.driveFolder}';
 
@@ -43,8 +44,9 @@ function autorizar() {
 function doGet(e) {
   if (!e || !e.parameter || e.parameter.k !== TOKEN) return out({ ok: false, error: 'chave errada' });
   try {
-    if (e.parameter.a === 'list') return out({ ok: true, v: 1, files: listar() });
+    if (e.parameter.a === 'list') return out({ ok: true, v: 2, files: listar() });
     if (e.parameter.a === 'token') return out({ ok: true, token: ScriptApp.getOAuthToken(), folder: FOLDER_ID });
+    if (e.parameter.a === 'folder') return out({ ok: true, folder: pastaConvertidos() });
     return out({ ok: false, error: 'pedido desconhecido' });
   } catch (err) {
     return out({ ok: false, error: String(err) });
@@ -66,7 +68,19 @@ function listar() {
     }
   }
   walk(DriveApp.getFolderById(FOLDER_ID), '');
+  const conv = PropertiesService.getScriptProperties().getProperty('CONV');
+  if (conv) { try { walk(DriveApp.getFolderById(conv), 'Convertidos pela Estante'); } catch (err) {} }
   return res;
+}
+
+// Pasta onde ficam as conversões de PDF para EPUB. É criada pelo script na raiz do Drive.
+function pastaConvertidos() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('CONV');
+  if (id) { try { Drive.Files.get(id); return id; } catch (err) {} }
+  const f = Drive.Files.create({ name: 'Estante - convertidos', mimeType: 'application/vnd.google-apps.folder' });
+  props.setProperty('CONV', f.id);
+  return f.id;
 }
 
 function out(o) {
@@ -85,7 +99,8 @@ function out(o) {
     ]
   },
   "oauthScopes": [
-    "https://www.googleapis.com/auth/drive.readonly"
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive.file"
   ],
   "webapp": {
     "executeAs": "USER_DEPLOYING",
@@ -190,8 +205,41 @@ function out(o) {
         return normKey(main, author)
     }
 
+    /**
+     * Guarda no Drive um EPUB convertido, na pasta "Estante - convertidos" criada pelo script.
+     * É um ficheiro NOVO: o PDF original não é tocado. Devolve o id do ficheiro criado.
+     */
+    suspend fun upload(prefs: Prefs, file: File, name: String): String = withContext(Dispatchers.IO) {
+        val folder = try { call(prefs, "folder").getString("folder") } catch (e: Exception) {
+            throw IllegalStateException("Para guardar no Drive, o script tem de ser actualizado (versão 2). Vê em Mais › Livros digitais.")
+        }
+        token = null
+        val t = token(prefs)
+        val boundary = "estante" + System.currentTimeMillis()
+        val meta = JSONObject().put("name", name).put("mimeType", "application/epub+zip")
+            .put("parents", org.json.JSONArray().put(folder)).toString()
+        val c = (URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"   // criar um ficheiro novo, nunca alterar um existente
+            doOutput = true
+            connectTimeout = 20_000; readTimeout = 120_000
+            setRequestProperty("Authorization", "Bearer $t")
+            setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+        }
+        c.outputStream.use { o ->
+            o.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: application/epub+zip\r\n\r\n".toByteArray())
+            file.inputStream().use { it.copyTo(o) }
+            o.write("\r\n--$boundary--\r\n".toByteArray())
+        }
+        val code = c.responseCode
+        val body = (if (code >= 400) c.errorStream else c.inputStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code == 403) throw IllegalStateException("O Google recusou guardar. Confirma que o manifesto do script tem a linha drive.file e que voltaste a autorizar.")
+        if (code >= 400) throw IllegalStateException("O Drive respondeu $code ao guardar")
+        JSONObject(body).getString("id")
+    }
+
     /** Descarrega um ficheiro (só leitura no Drive) para o destino, com progresso de 0 a 1. */
     suspend fun download(prefs: Prefs, f: EFile, dest: File, progress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+        if (f.id.startsWith("local_")) throw IllegalStateException("Esta conversão só existe no telemóvel onde foi feita.")
         val t = token(prefs)
         val c = (URL("https://www.googleapis.com/drive/v3/files/${f.id}?alt=media").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"

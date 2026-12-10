@@ -289,6 +289,7 @@ private fun key(k: Any, content: @Composable () -> Unit) = androidx.compose.runt
 @Composable
 private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
     val ctx = LocalContext.current
+    val me = LocalReaders.current.me
     val toast = LocalToast.current
     val scope = rememberCoroutineScope()
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -348,7 +349,7 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
             scope.launch {
                 try {
                     val files = Drive.list(prefs)
-                    val res = Drive.merge(files, r.me)
+                    val res = Drive.merge(files, me)
                     prefs.lastDriveScan = System.currentTimeMillis()
                     showSteps = false
                     toast("${res.files} ficheiros. ${res.added} livros novos, ${res.joined} juntos a livros que já tinhas.")

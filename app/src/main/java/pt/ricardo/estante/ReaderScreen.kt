@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.FastForward
@@ -143,9 +144,17 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             }
         }
     }
-    val saved = b.state(r.me).epos
+    // Vindo de uma citação, abre-se nesse sítio; senão, onde se ficou
+    val jump = remember {
+        ReaderJump.pending?.takeIf { it.first == b.id && it.second.file == file.id }?.second.also { ReaderJump.pending = null }
+    }
+    var goQuote by remember { mutableStateOf(jump) }
+    val saved = jump?.let { "${it.ch}:${it.at}" } ?: b.state(r.me).epos
     var chapter by remember { mutableIntStateOf(saved.substringBefore(':').toIntOrNull() ?: 0) }
     var startFrac by remember { mutableFloatStateOf(saved.substringAfter(':', "0").toFloatOrNull() ?: 0f) }
+    var selected by remember { mutableStateOf<Pair<String, Float>?>(null) }   // texto escolhido e posição
+    // Aberto numa citação: não se mexe no sítio onde se ia a ler até se virar uma página
+    var userMoved by remember { mutableStateOf(jump == null) }
     var frac by remember { mutableFloatStateOf(startFrac) }
     var bars by remember { mutableStateOf(true) }
     var toc by remember { mutableStateOf(false) }
@@ -162,6 +171,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
     // Guardar a posição sem escrever a cada pixel
     LaunchedEffect(Unit) {
         snapshotFlow { Triple(chapter, frac, pct) }.debounce(1200).collect { (c, f, p) ->
+            if (!userMoved) return@collect
             Library.updateState(b.id, r.me) { s ->
                 s.copy(epos = "$c:${"%.4f".format(java.util.Locale.ROOT, f)}", pct = p, page = if (b.pages > 0) b.pages * p / 100 else s.page)
             }
@@ -254,19 +264,39 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
               var r=rs[Math.min(i,rs.length-1)], pg=Math.floor((r.left+scrollX+4)/innerWidth);
               if(pg>__estCur())__estGo(pg,true);
             };
+            window.__estSelAt=function(){
+              var sel=getSelection(); if(!sel.rangeCount)return 0;
+              var r=sel.getRangeAt(0).getClientRects()[0]||sel.getRangeAt(0).getBoundingClientRect();
+              if(window.__estPaged){var n=__estPages(),pg=Math.floor((r.left+scrollX+4)/innerWidth);return n>1?pg/(n-1):0;}
+              var m=document.documentElement.scrollHeight-innerHeight; return m>0?Math.max(0,Math.min(1,(r.top+scrollY)/m)):0;
+            };
+            window.__estQuote=function(k0){
+              var b=window.__estBlocks(), i=b.length, L=[50,25,12];
+              for(var j=0;j<L.length&&i>=b.length;j++){ var k=k0.substring(0,L[j]);
+                for(i=0;i<b.length;i++){ if(b[i][1].indexOf(k)>=0)break; } }
+              if(i>=b.length)return false;
+              var e=b[i][0];
+              if(window.__estPaged){var rr=e.getClientRects()[0]||e.getBoundingClientRect(); __estGo(Math.floor((rr.left+scrollX+4)/innerWidth),false);}
+              else{var r=e.getBoundingClientRect(); window.scrollTo(0,scrollY+r.top-innerHeight*0.25);}
+              e.classList.add('est-now'); setTimeout(function(){e.classList.remove('est-now');},4000);
+              return true;
+            };
             window.__estRelayout=function(){ if(window.__estPaged&&window.__estF!=null)__estGo(Math.round(window.__estF*(__estPages()-1)),false); };
           }
           if(!window.__est){
             window.__est=1;
-            var t=null, swiped=0, sx=0, sy=0;
+            var t=null, swiped=0, sx=0, sy=0, hadSel=false, st=null;
+            document.addEventListener('selectionchange',function(){ if(st)clearTimeout(st); st=setTimeout(function(){
+              var x=getSelection().toString().replace(/\s+/g,' ').trim();
+              Est.sel(x.substring(0,3000), x?__estSelAt():0); },300);});
             window.addEventListener('scroll',function(){ if(t)return; t=setTimeout(function(){t=null; __estReport();},250);});
-            document.addEventListener('touchstart',function(e){var c=e.touches[0];sx=c.clientX;sy=c.clientY;},{passive:true});
+            document.addEventListener('touchstart',function(e){var c=e.touches[0];sx=c.clientX;sy=c.clientY;hadSel=!!getSelection().toString();},{passive:true});
             document.addEventListener('touchend',function(e){
-              if(!window.__estPaged)return;
+              if(!window.__estPaged||hadSel||getSelection().toString())return;
               var c=e.changedTouches[0],dx=c.clientX-sx,dy=c.clientY-sy;
               if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)*1.3){swiped=Date.now();Est.swipe();__estPage(dx<0?1:-1);}
             },{passive:true});
-            document.addEventListener('click',function(e){ if(Date.now()-swiped<500)return;
+            document.addEventListener('click',function(e){ if(Date.now()-swiped<500||hadSel)return;
               if(e.target.closest&&e.target.closest('a'))return;
               var x=e.clientX/innerWidth; Est.tap(x<0.28?-1:(x>0.72?1:0)); });
             window.addEventListener('resize',function(){setTimeout(__estRelayout,120);});
@@ -378,11 +408,18 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                         settings.builtInZoomControls = false
                         addJavascriptInterface(object {
                             @JavascriptInterface fun pos(f: Float, end: Boolean) { post { frac = f.coerceIn(0f, 1f); atEnd = end && chapter == list.size - 1 } }
-                            @JavascriptInterface fun tap(d: Int) { post { if (d == 0) bars = !bars else { bars = false; turn(d) } } }
+                            @JavascriptInterface fun tap(d: Int) { post { if (d == 0) bars = !bars else { userMoved = true; bars = false; turn(d) } } }
                             @JavascriptInterface fun next() { post { if (chapter < list.size - 1) load(chapter + 1, 0f) else atEnd = true } }
                             @JavascriptInterface fun prev() { post { if (chapter > 0) load(chapter - 1, 1f) } }
-                            @JavascriptInterface fun swipe() { post { bars = false } }
-                            @JavascriptInterface fun ready() { post { if (!shown) { shown = true; animate().alpha(1f).setDuration(160).start() } } }
+                            @JavascriptInterface fun swipe() { post { userMoved = true; bars = false } }
+                            @JavascriptInterface fun sel(t: String, at: Float) { post { selected = if (t.length >= 3) t to at else null } }
+                            @JavascriptInterface fun ready() { post {
+                                goQuote?.let { q ->
+                                    goQuote = null
+                                    val k = org.json.JSONObject.quote(q.text.replace(Regex("\\s+"), " ").trim().take(50))
+                                    evaluateJavascript("window.__estQuote&&__estQuote($k)", null)
+                                }
+                                if (!shown) { shown = true; animate().alpha(1f).setDuration(160).start() } } }
                         }, "Est")
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView, url: String) {
@@ -411,6 +448,32 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                     }
                 }
             )
+        }
+
+        // Texto escolhido: guardar como citação
+        AnimatedVisibility(
+            selected != null, enter = fadeIn(tween(160)), exit = fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp)
+        ) {
+            Surface(color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(24.dp), shadowElevation = 6.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp)) {
+                    TextButton(onClick = {
+                        val (t, at) = selected ?: return@TextButton
+                        val l = list.orEmpty()
+                        val tot = l.sumOf { it.size.coerceAtLeast(1) }.toFloat().coerceAtLeast(1f)
+                        val p = if (l.isEmpty()) -1 else (((l.take(chapter).sumOf { it.size.coerceAtLeast(1) } + (l.getOrNull(chapter)?.size ?: 0) * at) / tot) * 100).toInt().coerceIn(0, 100)
+                        val q = Quote(System.currentTimeMillis(), t, page = if (b.pages > 0 && p >= 0) (b.pages * p / 100).coerceAtLeast(1) else 0,
+                            file = file.id, ch = chapter, at = at, pct = p)
+                        synchronized(Library) { Library.get(b.id)?.let { cur -> Library.upsert(cur.copy(quotes = cur.quotes + q)) } }
+                        web?.evaluateJavascript("getSelection().removeAllRanges()", null)
+                        selected = null
+                        toast("Citação guardada na ficha do livro")
+                    }, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)) {
+                        Icon(Icons.Outlined.FormatQuote, null); Spacer(Modifier.width(6.dp)); Text("Guardar citação")
+                    }
+                }
+            }
         }
 
         // Barras: aparecem e desaparecem com um toque no meio do ecrã
@@ -503,7 +566,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
 
     DisposableEffect(Unit) {
         onDispose {
-            Library.updateState(b.id, r.me) { s -> s.copy(epos = "$chapter:${"%.4f".format(java.util.Locale.ROOT, frac)}", pct = pct) }
+            if (userMoved) Library.updateState(b.id, r.me) { s -> s.copy(epos = "$chapter:${"%.4f".format(java.util.Locale.ROOT, frac)}", pct = pct) }
             web?.destroy()
         }
     }

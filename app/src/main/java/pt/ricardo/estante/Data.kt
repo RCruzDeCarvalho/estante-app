@@ -56,7 +56,21 @@ data class EFile(val id: String, val name: String, val size: Long, val ext: Stri
 
 data class Loan(val to: String, val since: String)
 
-data class Quote(val t: Long, val text: String, val page: Int = 0)
+/**
+ * Citação. Se foi guardada a ler, sabe onde está: ficheiro, capítulo, posição no capítulo (0 a 1)
+ * e percentagem no livro. As escritas à mão têm só o texto e, se quiseres, a página.
+ */
+data class Quote(
+    val t: Long, val text: String, val page: Int = 0,
+    val file: String = "", val ch: Int = -1, val at: Float = 0f, val pct: Int = -1
+) {
+    val located get() = file.isNotBlank() && ch >= 0
+}
+
+/** Pedido para abrir o leitor numa citação (lido uma vez pelo leitor). */
+object ReaderJump {
+    @Volatile var pending: Pair<String, Quote>? = null
+}
 
 data class Book(
     val id: String = UUID.randomUUID().toString(),
@@ -130,7 +144,10 @@ object Json {
         val fs = JSONArray()
         b.files.forEach { fs.put(JSONObject().put("id", it.id).put("name", it.name).put("size", it.size).put("ext", it.ext).put("path", it.path)) }
         val q = JSONArray()
-        b.quotes.forEach { q.put(JSONObject().put("t", it.t).put("text", it.text).put("page", it.page)) }
+        b.quotes.forEach {
+            q.put(JSONObject().put("t", it.t).put("text", it.text).put("page", it.page)
+                .put("file", it.file).put("ch", it.ch).put("at", it.at.toDouble()).put("pct", it.pct))
+        }
         return JSONObject()
             .put("id", b.id).put("title", b.title).put("author", b.author)
             .put("isbn13", b.isbn13).put("isbn10", b.isbn10).put("pages", b.pages).put("year", b.year)
@@ -148,7 +165,10 @@ object Json {
         o.optJSONObject("states")?.let { s -> s.keys().forEach { k -> st[k] = state(s.getJSONObject(k)) } }
         val sh = o.optJSONArray("shelves")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
         val qs = o.optJSONArray("quotes")?.let { a ->
-            (0 until a.length()).map { a.getJSONObject(it) }.map { Quote(it.optLong("t"), it.optString("text"), it.optInt("page")) }
+            (0 until a.length()).map { a.getJSONObject(it) }.map {
+                Quote(it.optLong("t"), it.optString("text"), it.optInt("page"),
+                    it.optString("file"), it.optInt("ch", -1), it.optDouble("at", 0.0).toFloat(), it.optInt("pct", -1))
+            }
         } ?: emptyList()
         val fs = o.optJSONArray("files")?.let { a ->
             (0 until a.length()).map { a.getJSONObject(it) }.map { EFile(it.optString("id"), it.optString("name"), it.optLong("size"), it.optString("ext"), it.optString("path")) }

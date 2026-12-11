@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.ImageSearch
@@ -101,6 +102,9 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var lending by remember { mutableStateOf(false) }
     var addingQuote by remember { mutableStateOf(false) }
+    var goTo by remember { mutableStateOf<Quote?>(null) }
+    var dropQuote by remember { mutableStateOf<Quote?>(null) }
+    var fetching by remember { mutableStateOf<Float?>(null) }
     var datePick by remember { mutableStateOf<String?>(null) }   // "started" ou "finished"
     var celebrate by remember { mutableStateOf<String?>(null) }
 
@@ -303,18 +307,12 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
 
                 // Citações e notas
                 SectionTitle("Citações")
-                b.quotes.forEach { q ->
-                    Row(Modifier.padding(vertical = 6.dp)) {
-                        Box(Modifier.width(3.dp).height(40.dp).background(MaterialTheme.colorScheme.secondary))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(q.text, style = MaterialTheme.typography.bodyLarge, fontStyle = FontStyle.Italic)
-                            if (q.page > 0) Text("p. ${q.page}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                        }
-                        IconButton(onClick = { Library.upsert(b.copy(quotes = b.quotes - q)) }) {
-                            Icon(Icons.Outlined.Delete, "Apagar citação", tint = MaterialTheme.colorScheme.outline)
-                        }
-                    }
+                if (b.quotes.isEmpty()) Text(
+                    "Para guardar uma passagem enquanto lês, carrega no texto até o seleccionar e toca em Guardar citação.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                b.quotes.sortedWith(compareBy({ if (it.located) it.pct else 1000 }, { it.t })).forEach { q ->
+                    QuoteRow(b, q, onGo = { goTo = q }, onDelete = { dropQuote = q })
                 }
                 TextButton(onClick = { addingQuote = true }) {
                     Icon(Icons.Outlined.FormatQuote, null); Spacer(Modifier.width(6.dp)); Text("Guardar uma citação")
@@ -366,6 +364,57 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                 }) { Text("Emprestar") }
             },
             dismissButton = { TextButton(onClick = { lending = false }) { Text("Cancelar") } }
+        )
+    }
+
+    // Ir para a citação no livro: abre já se estiver no telemóvel; senão pergunta e descarrega
+    goTo?.let { q ->
+        val f = b.files.firstOrNull { it.id == q.file }
+        when {
+            f == null -> { LaunchedEffect(q) { toast("O ficheiro onde guardaste esta citação já não está na estante"); goTo = null } }
+            Shelf.has(ctx, f) -> LaunchedEffect(q) { ReaderJump.pending = b.id to q; goTo = null; onRead(f) }
+            fetching != null -> AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text("A descarregar o livro") }, text = {
+                Column {
+                    androidx.compose.material3.LinearProgressIndicator(progress = { fetching ?: 0f }, modifier = Modifier.fillMaxWidth())
+                    Text("${((fetching ?: 0f) * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                }
+            })
+            else -> AlertDialog(
+                onDismissRequest = { goTo = null },
+                title = { Text("O livro não está no telemóvel") },
+                text = { Text("Para ir a esta citação é preciso descarregar o livro do Drive (${megas(f.size)}). O original no Drive não é tocado.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (!online(ctx)) { toast("Sem internet. Só dá para descarregar quando houver rede."); goTo = null; return@TextButton }
+                        fetching = 0f
+                        scope.launch {
+                            try {
+                                Drive.download(Prefs(ctx), f, Shelf.file(ctx, f)) { p -> scope.launch { fetching = p } }
+                                fetching = null
+                                ReaderJump.pending = b.id to q; goTo = null; onRead(f)
+                            } catch (e: Exception) {
+                                fetching = null; goTo = null
+                                toast(if (!online(ctx)) "A ligação caiu. Tenta outra vez quando houver rede." else e.message ?: "Não consegui descarregar")
+                            }
+                        }
+                    }) { Text("Descarregar e abrir") }
+                },
+                dismissButton = { TextButton(onClick = { goTo = null }) { Text("Agora não") } }
+            )
+        }
+    }
+    dropQuote?.let { q ->
+        AlertDialog(
+            onDismissRequest = { dropQuote = null },
+            title = { Text("Apagar esta citação?") },
+            text = { Text("“${q.text.take(160)}${if (q.text.length > 160) "…" else ""}”", fontStyle = FontStyle.Italic) },
+            confirmButton = {
+                TextButton(onClick = {
+                    synchronized(Library) { Library.get(b.id)?.let { cur -> Library.upsert(cur.copy(quotes = cur.quotes.filter { it.t != q.t || it.text != q.text })) } }
+                    dropQuote = null
+                }) { Text("Apagar") }
+            },
+            dismissButton = { TextButton(onClick = { dropQuote = null }) { Text("Cancelar") } }
         )
     }
 
@@ -742,5 +791,53 @@ private fun SynopsisBlock(b: Book) {
                 toast(when { e == null -> "Sem internet"; d.isBlank() -> "Não encontrei sinopse. Podes escrevê-la em Editar dados."; else -> "Sinopse encontrada" })
             }
         }) { Text(if (searching) "A procurar…" else "Procurar agora") }
+    }
+}
+
+
+/** Há rede neste momento? */
+fun online(c: android.content.Context): Boolean {
+    val cm = c.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
+/** Texto para partilhar uma citação, sempre com o livro e o autor. */
+fun quoteShareText(b: Book, q: Quote): String = buildString {
+    append("“").append(q.text.trim()).append("”\n\n— ")
+    if (b.author.isNotBlank()) append(Insights.firstAuthor(b.author)).append(", ")
+    append(b.title)
+    if (q.page > 0 && !q.located) append(", p. ").append(q.page)
+}
+
+@Composable
+private fun QuoteRow(b: Book, q: Quote, onGo: () -> Unit, onDelete: () -> Unit) {
+    val ctx = LocalContext.current
+    Row(Modifier.padding(vertical = 6.dp)) {
+        Box(Modifier.width(3.dp).height(40.dp).background(MaterialTheme.colorScheme.secondary))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).then(if (q.located) Modifier.clickable(onClick = onGo) else Modifier)) {
+            Text(q.text, style = MaterialTheme.typography.bodyLarge, fontStyle = FontStyle.Italic)
+            val where = when {
+                q.located && q.pct >= 0 -> "a ${q.pct}% do livro · tocar para ir lá"
+                q.located -> "tocar para ir lá no livro"
+                q.page > 0 -> "p. ${q.page}"
+                else -> ""
+            }
+            if (where.isNotBlank()) Text(where, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+        }
+        Column {
+            IconButton(onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, quoteShareText(b, q))
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Citação de ${b.title}")
+                }
+                ctx.startActivity(android.content.Intent.createChooser(send, "Partilhar citação"))
+            }) { Icon(Icons.Outlined.Share, "Partilhar citação", tint = MaterialTheme.colorScheme.outline) }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Outlined.Delete, "Apagar citação", tint = MaterialTheme.colorScheme.outline)
+            }
+        }
     }
 }

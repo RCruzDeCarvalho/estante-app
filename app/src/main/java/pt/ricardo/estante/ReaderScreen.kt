@@ -189,6 +189,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             "p{line-height:1.6 !important;margin:0 0 .8em !important}" +
             "img,svg{max-width:100% !important;height:auto !important}" +
             "a{color:${hex(t.link)} !important}" +
+            "body .est-q{text-decoration:underline !important;text-decoration-color:${hex(t.link)} !important;text-decoration-thickness:2px !important;text-underline-offset:3px}" +
             "body .est-now{background-color:${hex(t.link)}1F !important;box-shadow:0 0 0 6px ${hex(t.link)}1F;border-radius:4px;transition:background-color .3s}"
         // Páginas: o texto é partido em colunas do tamanho do ecrã, com margem, e anda-se de lado.
         // Usa-se o tamanho real da vista (em px CSS), porque o vh/vw da WebView nem sempre é fiável.
@@ -217,35 +218,36 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
           s.textContent='${css()}';
           if(window.__estFix)__estFix();
           if(!window.__estFind){
-            window.__estMax=function(){var se=document.scrollingElement||document.documentElement;return Math.max(0,se.scrollWidth-__estWd());};
-            window.__estPages=function(){return Math.max(1,Math.round(__estMax()/__estWd())+1);};
-            // As colunas acabam 24px antes do fim da última página, e o deslize não chegava lá.
-            // Um marcador invisível no fim da última página dá o comprimento certo.
-            window.__estFix=function(){
-              var m=document.getElementById('est-end');
-              if(!window.__estPaged){ if(m)m.remove(); return; }
-              if(!m){m=document.createElement('div');m.id='est-end';m.style.cssText='position:absolute;top:0;left:0;width:1px;height:1px;pointer-events:none';document.documentElement.appendChild(m);}
-              m.style.left='0px';
-              var se=document.scrollingElement||document.documentElement, W=__estWd();
-              var k=Math.max(1,Math.ceil((se.scrollWidth-2)/W));
-              m.style.left=(k*W-1)+'px';
+            // Páginas por deslocação do texto (transform), e não por scroll: mexer no texto
+            // (realces, sublinhados) fazia a WebView voltar ao início e a página saltava.
+            window.__estX=function(){ return window.__estPaged?(window.__estP||0)*__estWd():0; };
+            window.__estPages=function(){
+              if(!window.__estPaged)return 1;
+              return Math.max(1,Math.round((document.body.scrollWidth+24+(window.__estP||0)*__estWd())/__estWd()));
             };
-            window.__estCur=function(){return Math.round(scrollX/__estWd());};
+            window.__estMax=function(){ return (__estPages()-1)*__estWd(); };
+            window.__estFix=function(){
+              var m=document.getElementById('est-end'); if(m)m.remove();
+              if(!window.__estPaged){ document.body.style.transform=''; window.__estP=0; }
+              if(scrollX!==0)window.scrollTo(0,scrollY);
+            };
+            window.__estCur=function(){ return Math.min(window.__estP||0, __estPages()-1); };
             window.__estReport=function(){
-              if(window.__estPaged){var n=__estPages(),p=Math.min(__estCur(),n-1);window.__estF=n>1?p/(n-1):1;Est.pos(window.__estF,p>=n-1);}
+              if(window.__estPaged){var n=__estPages(),p=__estCur();window.__estF=n>1?p/(n-1):1;Est.pos(window.__estF,p>=n-1);}
               else{var m=document.documentElement.scrollHeight-innerHeight;Est.pos(m>0?scrollY/m:1,scrollY>=m-4);}
             };
             window.__estGo=function(p,smooth){
               var n=__estPages(); p=Math.max(0,Math.min(n-1,p));
-              window.scrollTo({left:p*__estWd(),top:0,behavior:'auto'});
-              var n2=n; window.__estF=n2>1?p/(n2-1):1; Est.pos(window.__estF,p>=n2-1);
+              window.__estP=p;
+              document.body.style.transform='translate3d('+(-p*__estWd())+'px,0,0)';
+              if(scrollX!==0)window.scrollTo(0,0);
+              window.__estF=n>1?p/(n-1):1; Est.pos(window.__estF,p>=n-1);
             };
             window.__estPage=function(d){
               window.__estMoved=true;
               var n=__estPages(),p=__estCur();
-              var before=scrollX;
-              if(d>0){ if(p>=n-1||scrollX>=__estMax()-4){Est.next();return;} __estGo(p+1,true); if(Math.abs(scrollX-before)<2)Est.next(); }
-              else { if(p<=0||scrollX<=2){Est.prev();return;} __estGo(p-1,true); if(Math.abs(scrollX-before)<2)Est.prev(); }
+              if(d>0){ if(p>=n-1)Est.next(); else __estGo(p+1,true); }
+              else { if(p<=0)Est.prev(); else __estGo(p-1,true); }
             };
             window.__estBlocks=function(){
               var all=document.body.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,td,pre');
@@ -265,7 +267,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                 e.classList.add('est-now');
                 if(window.__estPaged){
                   var rr=e.getClientRects()[0]||e.getBoundingClientRect();
-                  var pg=Math.floor((rr.left+scrollX+4)/__estWd());
+                  var pg=Math.floor((rr.left+__estX()+4)/__estWd());
                   if(pg!==__estCur())__estGo(pg,true);
                 } else {
                   var r=e.getBoundingClientRect();
@@ -285,13 +287,13 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
               for(i=0;i<rs.length;i++)tot+=rs[i].height*rs[i].width;
               if(!tot)return;
               for(i=0;i<rs.length;i++){acc+=rs[i].height*rs[i].width; if(acc/tot>=f)break;}
-              var r=rs[Math.min(i,rs.length-1)], pg=Math.floor((r.left+scrollX+4)/__estWd());
+              var r=rs[Math.min(i,rs.length-1)], pg=Math.floor((r.left+__estX()+4)/__estWd());
               if(pg>__estCur())__estGo(pg,true);
             };
             window.__estSelAt=function(){
               var sel=getSelection(); if(!sel.rangeCount)return 0;
               var r=sel.getRangeAt(0).getClientRects()[0]||sel.getRangeAt(0).getBoundingClientRect();
-              if(window.__estPaged){var n=__estPages(),pg=Math.floor((r.left+scrollX+4)/__estWd());return n>1?pg/(n-1):0;}
+              if(window.__estPaged){var n=__estPages(),pg=Math.floor((r.left+__estX()+4)/__estWd());return n>1?pg/(n-1):0;}
               var m=document.documentElement.scrollHeight-innerHeight; return m>0?Math.max(0,Math.min(1,(r.top+scrollY)/m)):0;
             };
             window.__estQuote=function(k0){
@@ -300,10 +302,36 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                 for(i=0;i<b.length;i++){ if(b[i][1].indexOf(k)>=0)break; } }
               if(i>=b.length)return false;
               var e=b[i][0];
-              if(window.__estPaged){var rr=e.getClientRects()[0]||e.getBoundingClientRect(); __estGo(Math.floor((rr.left+scrollX+4)/__estWd()),false);}
+              if(window.__estPaged){var rr=e.getClientRects()[0]||e.getBoundingClientRect(); __estGo(Math.floor((rr.left+__estX()+4)/__estWd()),false);}
               else{var r=e.getBoundingClientRect(); window.scrollTo(0,scrollY+r.top-innerHeight*0.25);}
               e.classList.add('est-now'); setTimeout(function(){e.classList.remove('est-now');},4000);
               return true;
+            };
+            // Sublinhar as citações guardadas: procura o texto ignorando espaços e mudanças de parágrafo
+            window.__estMarked=window.__estMarked||{};
+            window.__estMark=function(list){
+              var keepX=scrollX, keepY=scrollY, keepP=window.__estPaged?__estCur():0;   // mexer no texto faz a página voltar ao início: guarda-se o sítio
+              list.forEach(function(q){
+                var k=q.replace(/[\s­]+/g,''); if(k.length<3||window.__estMarked[k])return;
+                var nodes=[], w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null), n;
+                while((n=w.nextNode())){ if(n.parentNode&&n.parentNode.closest&&n.parentNode.closest('script,style'))continue; nodes.push(n); }
+                var flat='', map=[];
+                for(var i=0;i<nodes.length;i++){var t=nodes[i].data;
+                  for(var j=0;j<t.length;j++){var ch=t[j]; if(/\s/.test(ch)||ch==='­')continue; flat+=ch; map.push([i,j]);}}
+                var at=flat.indexOf(k); if(at<0)return;
+                window.__estMarked[k]=1;
+                var a=map[at], z=map[at+k.length-1];
+                // embrulha cada pedaço de texto entre o início e o fim, do fim para o princípio
+                for(var i=z[0];i>=a[0];i--){
+                  var node=nodes[i], s0=(i===a[0])?a[1]:0, e0=(i===z[0])?z[1]+1:node.data.length;
+                  if(e0<=s0||!node.data.substring(s0,e0).trim())continue;
+                  var r=document.createRange(); r.setStart(node,s0); r.setEnd(node,e0);
+                  var m=document.createElement('span'); m.className='est-q';
+                  try{ r.surroundContents(m); }catch(err){}
+                }
+              });
+              var back=function(){ if(window.__estPaged){__estFix();__estGo(keepP,false);} else window.scrollTo(keepX,keepY); };
+              back(); setTimeout(back,0); requestAnimationFrame(back);
             };
             window.__estRelayout=function(){
               if(!window.__estPaged){__estFix();return;}
@@ -321,7 +349,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
               Est.sel(x.substring(0,3000), x?__estSelAt():0); },300);});
             window.addEventListener('scroll',function(){ if(t)return; t=setTimeout(function(){t=null;
               // Nas páginas, se alguma coisa deixou o texto a meio de duas páginas, encaixa na mais próxima
-              if(window.__estPaged){var W=__estWd(),r=scrollX%W; if(r>2&&r<W-2){__estGo(Math.round(scrollX/W),false);return;}}
+              if(window.__estPaged){ if(scrollX!==0)window.scrollTo(0,0); return; }
               __estReport();},200);});
             // O deslizar para os lados é tratado pela app (fora da página), para não lutar com a WebView
             document.addEventListener('touchstart',function(){hadSel=!!getSelection().toString();},{passive:true});
@@ -511,6 +539,8 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                             @JavascriptInterface fun swipe() { post { userMoved = true; bars = false } }
                             @JavascriptInterface fun sel(t: String, at: Float) { post { selected = if (t.length >= 3) t to at else null } }
                             @JavascriptInterface fun ready() { post {
+                                val qs = Library.get(b.id)?.quotes.orEmpty().filter { it.file == file.id && it.ch == chapter }.map { it.text }
+                                if (qs.isNotEmpty()) evaluateJavascript("window.__estMark&&__estMark(${org.json.JSONArray(qs)})", null)
                                 goQuote?.let { q ->
                                     goQuote = null
                                     val k = org.json.JSONObject.quote(q.text.replace(Regex("\\s+"), " ").trim().take(50))
@@ -563,7 +593,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                         val q = Quote(System.currentTimeMillis(), t, page = if (b.pages > 0 && p >= 0) (b.pages * p / 100).coerceAtLeast(1) else 0,
                             file = file.id, ch = chapter, at = at, pct = p)
                         synchronized(Library) { Library.get(b.id)?.let { cur -> Library.upsert(cur.copy(quotes = cur.quotes + q)) } }
-                        web?.evaluateJavascript("getSelection().removeAllRanges()", null)
+                        web?.evaluateJavascript("getSelection().removeAllRanges(); window.__estMark&&__estMark(${org.json.JSONArray(listOf(t))})", null)
                         selected = null
                         toast("Citação guardada na ficha do livro")
                     }, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)) {

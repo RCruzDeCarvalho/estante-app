@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,8 +56,48 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.Normalizer
 
-private enum class Filter(val label: String) {
-    ALL("Todos"), TO_READ("Por ler"), READING("A ler"), READ("Lidos"), LENT("Emprestados"), OTHER("Lidos pela outra pessoa")
+/** Escolhas de um menu, guardadas como texto para sobreviverem a rodar o ecrã. */
+private fun String.picks() = split('|').filter { it.isNotBlank() }.toSet()
+private fun Set<String>.joined() = joinToString("|")
+
+/**
+ * Botão que abre um menu de caixas de escolha. Nada escolhido = todos.
+ * O menu fica aberto enquanto se marcam opções, para se poder escolher várias de seguida.
+ */
+@Composable
+private fun PickMenu(
+    title: String, options: List<Pair<String, String>>, picked: Set<String>,
+    onChange: (Set<String>) -> Unit, modifier: Modifier = Modifier
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        val label = when (picked.size) {
+            0 -> title
+            1 -> options.firstOrNull { it.first in picked }?.second?.substringBefore(" · ") ?: title
+            else -> "$title · ${picked.size}"
+        }
+        FilterChip(
+            selected = picked.isNotEmpty(), onClick = { open = true },
+            label = { Text(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+            trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, null) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 460.dp)) {
+            options.forEach { (id, text) ->
+                val on = id in picked
+                DropdownMenuItem(
+                    text = { Text(text) },
+                    leadingIcon = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null) },
+                    onClick = { onChange(if (on) picked - id else picked + id) }
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (picked.isEmpty()) "Fechar" else "Limpar escolhas", color = MaterialTheme.colorScheme.primary) },
+                onClick = { if (picked.isEmpty()) open = false else onChange(emptySet()) }
+            )
+        }
+    }
 }
 
 private enum class Sort(val label: String) {
@@ -69,10 +112,12 @@ private fun fold(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.For
 fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit) {
     val r = LocalReaders.current
     var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var sort by rememberSaveable { mutableStateOf(Sort.RECENT) }
-    var formatF by rememberSaveable { mutableStateOf("") }   // "", "papel" ou "digital"
-    var category by rememberSaveable { mutableStateOf("") }
+    // Três menus de escolha múltipla. Dentro de cada um basta uma escolha bater certo; entre eles têm de bater todos.
+    var formatS by rememberSaveable { mutableStateOf("") }
+    var readS by rememberSaveable { mutableStateOf("") }
+    var catS by rememberSaveable { mutableStateOf("") }
+    val formats = formatS.picks(); val reads = readS.picks(); val cats = catS.picks()
     var sortMenu by remember { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { Prefs(ctx) }
@@ -81,7 +126,7 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
     val cols = ((widthDp - 28) / 112).coerceIn(3, 6)
     val list = rememberLazyListState()
 
-    val shown = remember(books, query, filter, sort, formatF, category, r) {
+    val shown = remember(books, query, sort, formatS, readS, catS, r) {
         val q = fold(query.trim())
         val tagQ = q.startsWith("#")
         books.asSequence()
@@ -94,22 +139,25 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                 }
             }
             .filter { b ->
-                when (formatF) {
-                    "papel" -> b.format == Fmt.PAPER && b.owned
-                    "digital" -> b.format != Fmt.PAPER || b.files.isNotEmpty()
-                    else -> true
+                formats.isEmpty() || formats.any { f ->
+                    when (f) {
+                        "papel" -> b.format == Fmt.PAPER && b.owned
+                        "ebook" -> b.format == Fmt.EBOOK || b.files.isNotEmpty()
+                        "audio" -> b.format == Fmt.AUDIO
+                        else -> false
+                    }
                 }
             }
-            .filter { b -> category.isBlank() || b.category == category }
+            .filter { b -> cats.isEmpty() || b.category.ifBlank { "Outros" } in cats }
             .filter { b ->
                 val s = b.state(r.me).status
-                when (filter) {
-                    Filter.ALL -> true
-                    Filter.TO_READ -> s == St.TO_READ
-                    Filter.READING -> s == St.READING
-                    Filter.READ -> s == St.READ
-                    Filter.LENT -> b.loan != null
-                    Filter.OTHER -> b.state(r.other).status == St.READ
+                reads.isEmpty() || reads.any { f ->
+                    when (f) {
+                        "lent" -> b.loan != null
+                        "other" -> b.state(r.other).status == St.READ
+                        "none" -> s.isBlank()
+                        else -> s == f
+                    }
                 }
             }
             .let { seq ->
@@ -168,41 +216,36 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                         modifier = Modifier.fillMaxWidth().padding(top = 16.dp, end = 8.dp)
                     )
                 }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(vertical = 12.dp)
+                val catCounts = books.groupingBy { it.category.ifBlank { "Outros" } }.eachCount()
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    item {
-                        FilterChip(selected = formatF == "papel", onClick = { formatF = if (formatF == "papel") "" else "papel" }, label = { Text("Só em papel") })
-                    }
-                    item {
-                        FilterChip(selected = formatF == "digital", onClick = { formatF = if (formatF == "digital") "" else "digital" }, label = { Text("Só digitais") })
-                    }
-                    items(Filter.entries.toList()) { f ->
-                        val label = if (f == Filter.OTHER) "Lidos por ${r.otherName}" else f.label
-                        FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(label) })
-                    }
+                    PickMenu(
+                        "Formato",
+                        listOf("papel" to "Em papel", "ebook" to "E-books", "audio" to "Audiolivros"),
+                        formats, { formatS = it.joined() }, Modifier.weight(1f)
+                    )
+                    PickMenu(
+                        "Leitura",
+                        listOf(
+                            St.TO_READ to "Por ler", St.READING to "A ler", St.READ to "Lidos", St.DROPPED to "Desisti",
+                            "none" to "Sem estado", "lent" to "Emprestados", "other" to "Lidos por ${r.otherName}"
+                        ),
+                        reads, { readS = it.joined() }, Modifier.weight(1f)
+                    )
+                    PickMenu(
+                        "Categoria",
+                        catCounts.entries.sortedByDescending { it.value }.map { (c, n) -> c to "$c · $n" },
+                        cats, { catS = it.joined() }, Modifier.weight(1.1f)
+                    )
                 }
-            }
-            item {
-                val counts = books.groupingBy { it.category.ifBlank { "Outros" } }.eachCount().entries.sortedByDescending { it.value }
-                if (counts.size > 1) LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 8.dp)
-                ) {
-                    item {
-                        androidx.compose.material3.SuggestionChip(onClick = { category = "" },
-                            label = { Text("Todas as categorias") },
-                            colors = androidx.compose.material3.SuggestionChipDefaults.suggestionChipColors(
-                                containerColor = if (category.isBlank()) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background))
-                    }
-                    items(counts.toList()) { (c, n) ->
-                        androidx.compose.material3.SuggestionChip(onClick = { category = if (category == c) "" else c },
-                            label = { Text("$c · $n") },
-                            colors = androidx.compose.material3.SuggestionChipDefaults.suggestionChipColors(
-                                containerColor = if (category == c) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background))
-                    }
-                }
+                val any = formats.isNotEmpty() || reads.isNotEmpty() || cats.isNotEmpty() || query.isNotBlank()
+                if (any) Text(
+                    "${shown.size} livros",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 22.dp, bottom = 4.dp)
+                )
             }
             if (shown.isEmpty()) item {
                 if (books.isEmpty()) EmptyNote(

@@ -38,6 +38,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.FastRewind
 import androidx.compose.material.icons.outlined.Headphones
@@ -151,6 +153,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
     var font by remember { mutableIntStateOf(prefs.fontScale) }
     var theme by remember { mutableStateOf(themes.firstOrNull { it.id == prefs.readerTheme } ?: themes[0]) }
     var web by remember { mutableStateOf<WebView?>(null) }
+    var paged by remember { mutableStateOf(prefs.pagedReader) }
 
     val list = chapters?.getOrNull()
     val total = list?.sumOf { it.size.coerceAtLeast(1) }?.toFloat() ?: 1f
@@ -167,28 +170,55 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
 
     fun css(): String {
         val t = theme
-        return ("html,body{background:${hex(t.bg)} !important;color:${hex(t.fg)} !important}" +
+        val base = "html,body{background:${hex(t.bg)} !important;color:${hex(t.fg)} !important}" +
             "body{margin:0 auto !important;padding:28px 22px 120px !important;max-width:38em;font-family:Georgia,'Noto Serif',serif !important;" +
             "line-height:1.6 !important;-webkit-text-size-adjust:none}" +
             "body *{background-color:transparent !important;color:inherit !important;max-width:100%}" +
             "p{line-height:1.6 !important;margin:0 0 .8em !important}" +
             "img,svg{max-width:100% !important;height:auto !important}" +
             "a{color:${hex(t.link)} !important}" +
-            "body .est-now{background-color:${hex(t.link)}1F !important;box-shadow:0 0 0 6px ${hex(t.link)}1F;border-radius:4px;transition:background-color .3s}").replace("'", "\\'")
+            "body .est-now{background-color:${hex(t.link)}1F !important;box-shadow:0 0 0 6px ${hex(t.link)}1F;border-radius:4px;transition:background-color .3s}"
+        // Páginas: o texto é partido em colunas do tamanho do ecrã, com margem, e anda-se de lado
+        val pages = if (!paged) "" else
+            "html{height:100% !important;overflow:hidden !important}" +
+            "body{height:100vh !important;max-width:none !important;margin:0 !important;padding:30px 24px 44px !important;" +
+            "box-sizing:border-box !important;column-width:calc(100vw - 48px) !important;column-gap:48px !important;column-fill:auto !important;overflow:visible !important}" +
+            "img,svg{max-height:calc(100vh - 90px) !important;object-fit:contain;break-inside:avoid}" +
+            "p{orphans:2;widows:2}"
+        return (base + pages).replace("'", "\\'")
     }
 
     fun styleJs(restore: Float?) = """
         (function(){
+          var P=${if (paged) "true" else "false"};
+          var keep=(window.__estPaged&&P&&window.__estF!=null)?window.__estF:null;
+          window.__estPaged=P;
           var s=document.getElementById('estante-css');
           if(!s){s=document.createElement('style');s.id='estante-css';(document.head||document.documentElement).appendChild(s);}
           s.textContent='${css()}';
           if(!window.__estFind){
+            window.__estPages=function(){return Math.max(1,Math.ceil((document.documentElement.scrollWidth-2)/innerWidth));};
+            window.__estCur=function(){return Math.round(scrollX/innerWidth);};
+            window.__estReport=function(){
+              if(window.__estPaged){var n=__estPages(),p=Math.min(__estCur(),n-1);window.__estF=n>1?p/(n-1):1;Est.pos(window.__estF,p>=n-1);}
+              else{var m=document.documentElement.scrollHeight-innerHeight;Est.pos(m>0?scrollY/m:1,scrollY>=m-4);}
+            };
+            window.__estGo=function(p,smooth){
+              var n=__estPages(); p=Math.max(0,Math.min(n-1,p));
+              window.scrollTo({left:p*innerWidth,top:0,behavior:(smooth&&Math.abs(p-__estCur())<=1)?'smooth':'auto'});
+              var n2=n; window.__estF=n2>1?p/(n2-1):1; Est.pos(window.__estF,p>=n2-1);
+            };
+            window.__estPage=function(d){
+              var n=__estPages(),p=__estCur();
+              if(d>0){ if(p>=n-1)Est.next(); else __estGo(p+1,true); }
+              else { if(p<=0)Est.prev(); else __estGo(p-1,true); }
+            };
             window.__estBlocks=function(){
               var all=document.body.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,td,pre');
               var out=[];
               for(var i=0;i<all.length;i++){var e=all[i];
                 if(e.querySelector('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,td,pre'))continue;
-                var t=(e.textContent||'').replace(/\u00AD/g,'').replace(/\s+/g,' ').trim();
+                var t=(e.textContent||'').replace(/­/g,'').replace(/\s+/g,' ').trim();
                 if(t)out.push([e,t]);}
               return out;};
             window.__estLast=0;
@@ -199,26 +229,57 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                 window.__estLast=i; var e=b[i][0];
                 var old=document.querySelector('.est-now'); if(old)old.classList.remove('est-now');
                 e.classList.add('est-now');
-                var r=e.getBoundingClientRect();
-                if(r.top<innerHeight*0.12||r.bottom>innerHeight*0.85)
-                  window.scrollTo({top:scrollY+r.top-innerHeight*0.25,behavior:'smooth'});
+                if(window.__estPaged){
+                  var rr=e.getClientRects()[0]||e.getBoundingClientRect();
+                  var pg=Math.floor((rr.left+scrollX+4)/innerWidth);
+                  if(pg!==__estCur())__estGo(pg,true);
+                } else {
+                  var r=e.getBoundingClientRect();
+                  if(r.top<innerHeight*0.12||r.bottom>innerHeight*0.85)
+                    window.scrollTo({top:scrollY+r.top-innerHeight*0.25,behavior:'smooth'});
+                }
                 return true;}}
               return false;};
             window.__estFirst=function(){
               var b=window.__estBlocks();
-              for(var i=0;i<b.length;i++){var r=b[i][0].getBoundingClientRect(); if(r.bottom>8)return b[i][1].substring(0,80);}
+              for(var i=0;i<b.length;i++){var r=b[i][0].getBoundingClientRect();
+                if(r.bottom>8&&r.right>0&&r.left<innerWidth)return b[i][1].substring(0,80);}
               return '';};
+            window.__estWithin=function(f){
+              var e=document.querySelector('.est-now'); if(!e||!window.__estPaged)return;
+              var rs=e.getClientRects(), tot=0, acc=0, i;
+              for(i=0;i<rs.length;i++)tot+=rs[i].height*rs[i].width;
+              if(!tot)return;
+              for(i=0;i<rs.length;i++){acc+=rs[i].height*rs[i].width; if(acc/tot>=f)break;}
+              var r=rs[Math.min(i,rs.length-1)], pg=Math.floor((r.left+scrollX+4)/innerWidth);
+              if(pg>__estCur())__estGo(pg,true);
+            };
+            window.__estRelayout=function(){ if(window.__estPaged&&window.__estF!=null)__estGo(Math.round(window.__estF*(__estPages()-1)),false); };
           }
           if(!window.__est){
             window.__est=1;
-            var t=null;
-            window.addEventListener('scroll',function(){ if(t)return; t=setTimeout(function(){t=null;
-              var m=document.documentElement.scrollHeight-innerHeight; Est.pos(m>0?scrollY/m:1, scrollY>=m-4);},250);});
-            document.addEventListener('click',function(e){ if(e.target.closest&&e.target.closest('a'))return;
+            var t=null, swiped=0, sx=0, sy=0;
+            window.addEventListener('scroll',function(){ if(t)return; t=setTimeout(function(){t=null; __estReport();},250);});
+            document.addEventListener('touchstart',function(e){var c=e.touches[0];sx=c.clientX;sy=c.clientY;},{passive:true});
+            document.addEventListener('touchend',function(e){
+              if(!window.__estPaged)return;
+              var c=e.changedTouches[0],dx=c.clientX-sx,dy=c.clientY-sy;
+              if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)*1.3){swiped=Date.now();Est.swipe();__estPage(dx<0?1:-1);}
+            },{passive:true});
+            document.addEventListener('click',function(e){ if(Date.now()-swiped<500)return;
+              if(e.target.closest&&e.target.closest('a'))return;
               var x=e.clientX/innerWidth; Est.tap(x<0.28?-1:(x>0.72?1:0)); });
+            window.addEventListener('resize',function(){setTimeout(__estRelayout,120);});
           }
-          ${if (restore != null) "var m=document.documentElement.scrollHeight-innerHeight; window.scrollTo(0, m*$restore);" else ""}
-          var m2=document.documentElement.scrollHeight-innerHeight; Est.pos(m2>0?scrollY/m2:1, scrollY>=m2-4);
+          ${if (restore != null) """
+            if(P){ __estGo(Math.round($restore*(__estPages()-1)),false); setTimeout(function(){__estGo(Math.round($restore*(__estPages()-1)),false);},200); }
+            else { var m=document.documentElement.scrollHeight-innerHeight; window.scrollTo(0, m*$restore); }
+          """ else ""}
+          if(${if (restore == null) "true" else "false"}){
+            if(P&&keep!=null){ window.__estF=keep; setTimeout(__estRelayout,60); }
+            else if(P){ window.__estF=0; __estGo(0,false); }
+          }
+          __estReport();
           Est.ready();
         })();
     """.trimIndent()
@@ -249,7 +310,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
     LaunchedEffect(Unit) { Narrator.message.collect { m -> if (m != null) { toast(m); Narrator.message.value = null } } }
 
     fun turn(dir: Int) = web?.evaluateJavascript(
-        """(function(){var h=innerHeight-64;var m=document.documentElement.scrollHeight-innerHeight;
+        """(function(){ if(window.__estPaged){__estPage($dir);return;} var h=innerHeight-64;var m=document.documentElement.scrollHeight-innerHeight;
            if($dir>0){ if(scrollY>=m-4){Est.next();} else {scrollBy(0,h);} }
            else { if(scrollY<=4){Est.prev();} else {scrollBy(0,-h);} } })();""", null
     )
@@ -261,6 +322,14 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
         if (i !in l.indices) return
         chapter = i; startFrac = at; shown = false; atEnd = false
         web?.loadUrl(File(Shelf.prepared(ctx, file), l[i].path).toURI().toString())
+    }
+
+    // Num parágrafo que passa para a página seguinte, vira-se a página quando a voz lá chega
+    val within by Narrator.within.collectAsState()
+    LaunchedEffect(within, speaking, paged) {
+        if (speaking && paged && within > 0f) web?.evaluateJavascript(
+            "window.__estWithin&&__estWithin(${"%.3f".format(java.util.Locale.ROOT, within)})", null
+        )
     }
 
     // O texto acompanha a voz: muda de capítulo e desliza até ao parágrafo que está a ser lido
@@ -277,7 +346,9 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             val q = org.json.JSONObject.quote(k)
             web?.evaluateJavascript(
                 "(function(){ if(window.__estFind && $q.length>2 && window.__estFind($q)) return;" +
-                    "window.scrollTo({top:(document.documentElement.scrollHeight-innerHeight)*${"%.4f".format(java.util.Locale.ROOT, n.frac)},behavior:'smooth'}); })()", null
+                    "var f=${"%.4f".format(java.util.Locale.ROOT, n.frac)};" +
+                    "if(window.__estPaged){__estGo(Math.round(f*(__estPages()-1)),true);return;}" +
+                    "window.scrollTo({top:(document.documentElement.scrollHeight-innerHeight)*f,behavior:'smooth'}); })()", null
             )
         }
     }
@@ -310,6 +381,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                             @JavascriptInterface fun tap(d: Int) { post { if (d == 0) bars = !bars else { bars = false; turn(d) } } }
                             @JavascriptInterface fun next() { post { if (chapter < list.size - 1) load(chapter + 1, 0f) else atEnd = true } }
                             @JavascriptInterface fun prev() { post { if (chapter > 0) load(chapter - 1, 1f) } }
+                            @JavascriptInterface fun swipe() { post { bars = false } }
                             @JavascriptInterface fun ready() { post { if (!shown) { shown = true; animate().alpha(1f).setDuration(160).start() } } }
                         }, "Est")
                         webViewClient = object : WebViewClient() {
@@ -332,7 +404,12 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                         alpha = 0f
                     }
                 },
-                update = { v -> v.settings.textZoom = font }
+                update = { v ->
+                    if (v.settings.textZoom != font) {
+                        v.settings.textZoom = font
+                        v.postDelayed({ v.evaluateJavascript("window.__estRelayout&&__estRelayout()", null) }, 250)
+                    }
+                }
             )
         }
 
@@ -389,6 +466,13 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                         if (!speaking) IconButton(onClick = { listen() }) { Icon(Icons.Outlined.Headphones, "Ouvir em voz alta") }
                         IconButton(onClick = { font = (font - 10).coerceAtLeast(70); prefs.fontScale = font }) { Icon(Icons.Outlined.TextDecrease, "Letra mais pequena") }
                         IconButton(onClick = { font = (font + 10).coerceAtMost(220); prefs.fontScale = font }) { Icon(Icons.Outlined.TextIncrease, "Letra maior") }
+                        IconButton(onClick = {
+                            paged = !paged; prefs.pagedReader = paged
+                            load(chapter, frac)
+                        }) {
+                            Icon(if (paged) Icons.Outlined.SwapVert else Icons.Outlined.AutoStories,
+                                if (paged) "Passar a deslizar o texto" else "Passar a virar páginas")
+                        }
                         IconButton(onClick = {
                             theme = themes[(themes.indexOf(theme) + 1) % themes.size]; prefs.readerTheme = theme.id
                             web?.setBackgroundColor(theme.bg.toArgb())

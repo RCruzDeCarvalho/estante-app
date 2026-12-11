@@ -315,6 +315,11 @@ class Prefs(c: Context) {
         get() = p.getLong("last_drive_scan", 0L)
         set(v) { p.edit().putLong("last_drive_scan", v).apply() }
 
+    /** Ler por páginas (deslizar para o lado) em vez de rolar o texto. */
+    var pagedReader: Boolean
+        get() = p.getBoolean("paged_reader", true)
+        set(v) { p.edit().putBoolean("paged_reader", v).apply() }
+
     var removeWhenRead: Boolean
         get() = p.getBoolean("remove_when_read", true)
         set(v) { p.edit().putBoolean("remove_when_read", v).apply() }

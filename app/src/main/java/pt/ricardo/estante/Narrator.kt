@@ -108,6 +108,9 @@ object Narrator {
     private var locale: Locale? = null
     private var bookId = ""
 
+    /** Quanto do parágrafo actual já foi dito (0 a 1), para virar a página a meio de um parágrafo comprido. */
+    val within = MutableStateFlow(0f)
+
     /** Língua em uso, para o botão no leitor. */
     val lang = MutableStateFlow<Locale?>(null)
 
@@ -124,6 +127,7 @@ object Narrator {
             tts!!.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String) {
                     val (c2, p) = id.split(':').let { it[0].toInt() to it[1].toInt() }
+                    within.value = 0f
                     state.value?.let { s -> if (s.chapter == c2) { state.value = s.copy(para = p); if (p % 4 == 0) save() } }
                 }
                 override fun onDone(id: String) {
@@ -132,6 +136,13 @@ object Narrator {
                     if (s.playing && s.chapter == c2 && p >= paras.size - 1) nextChapter()
                 }
                 @Deprecated("Deprecated in Java") override fun onError(id: String) {}
+                override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) {
+                    val p = id.substringAfter(':').toIntOrNull() ?: return
+                    val len = paras.getOrNull(p)?.length ?: return
+                    if (len < 300) return     // parágrafos curtos cabem numa página
+                    val f = (start.toFloat() / len).coerceIn(0f, 1f)
+                    if (kotlin.math.abs(f - within.value) > 0.04f) within.value = f
+                }
             })
             pending?.invoke(); pending = null
         }

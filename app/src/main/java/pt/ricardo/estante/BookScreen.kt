@@ -851,19 +851,25 @@ private fun AdaptationsBlock(b: Book) {
     val toast = LocalToast.current
     val scope = rememberCoroutineScope()
     var searching by remember(b.id) { mutableStateOf(false) }
-    if (b.adaptations.isEmpty() && b.adaptChecked > 0) return
     SectionTitle("No cinema e na televisão")
+    fun search() {
+        searching = true
+        scope.launch {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Adaptacoes.check(b) }
+            searching = false
+            toast(when { r == null -> "Sem resposta do Wikidata. Tenta mais tarde."; r.isEmpty() -> "Ainda não há filmes nem séries"; else -> "Encontrei ${r.size}" })
+        }
+    }
     if (b.adaptations.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Ainda não procurei se este livro deu filme ou série.", style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        TextButton(enabled = !searching, onClick = {
-            searching = true
-            scope.launch {
-                val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Adaptacoes.check(b) }
-                searching = false
-                toast(when { r == null -> "Sem resposta do Wikidata. Tenta mais tarde."; r.isEmpty() -> "Não encontrei filmes nem séries"; else -> "Encontrei ${r.size}" })
-            }
-        }) { Text(if (searching) "A procurar…" else "Procurar") }
+        val day = if (b.adaptChecked > 0) java.time.Instant.ofEpochMilli(b.adaptChecked).atZone(java.time.ZoneId.systemDefault()).toLocalDate() else null
+        Text(
+            if (day == null) "Ainda não procurei se este livro deu filme ou série."
+            else "Sem filmes nem séries conhecidos. Última procura a ${day.dayOfMonth}/${day.monthValue}/${day.year}. A app volta a ver de seis em seis meses.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)
+        )
+        TextButton(enabled = !searching, onClick = { search() }) {
+            Text(if (searching) "A procurar…" else if (day == null) "Procurar" else "Procurar outra vez")
+        }
     }
     b.adaptations.forEach { a ->
         val open = a.imdb.isNotBlank()
@@ -881,5 +887,8 @@ private fun AdaptationsBlock(b: Book) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+    if (b.adaptations.isNotEmpty()) TextButton(enabled = !searching, onClick = { search() }) {
+        Text(if (searching) "A procurar…" else "Procurar novidades")
     }
 }

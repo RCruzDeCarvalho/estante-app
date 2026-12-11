@@ -122,6 +122,13 @@ fun App() {
             }
             mp.edit().putInt("migracao", 18).apply()
         }
+        if (mp.getInt("migracao", 0) < 37) {
+            // A procura de filmes e séries melhorou (volumes, séries, trilogias): volta a ver os que ficaram sem nada
+            synchronized(Library) {
+                Library.replaceAll(Library.all.value.map { if (it.adaptations.isEmpty() && it.adaptChecked > 0) it.copy(adaptChecked = 0) else it })
+            }
+            mp.edit().putInt("migracao", 37).apply()
+        }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Classify.classifyMissing() }
         Net.setKey(prefs.booksKey)
         CoverPhotos.uploadPending(ctx)   // capas tiradas sem internet ou antes de ligar o Drive

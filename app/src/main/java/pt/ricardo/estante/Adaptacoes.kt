@@ -24,11 +24,19 @@ object Adaptacoes {
 
     private val screen = Regex("(?i)filme|film|série|series|serie|televis|telefilme|minissérie|miniseries|curta|anima|anime|telenovela|movie")
 
-    private fun variants(title: String): List<String> = listOf(
-        title.substringBefore(" (").substringBefore(":").substringBefore(" - ").trim(),
-        title.substringAfter(" - ", "").substringBefore(" (").trim(),
-        title.substringBefore(" (").substringBefore(":").trim()
-    ).filter { it.length >= 3 }.distinct().take(2)
+    /**
+     * Formas do título a experimentar, da mais precisa para a mais larga:
+     * "O Senhor dos Anéis - Volume 3 - O Retorno do Rei" → "O Retorno do Rei", depois "O Senhor dos Anéis";
+     * "O Regresso do Rei (O Senhor dos Anéis, #3)" → "O Regresso do Rei", depois a série "O Senhor dos Anéis".
+     */
+    private fun variants(title: String): List<String> {
+        val volume = Regex("(?i)^(vol\\.?|volume|livro|book|tomo|parte|part)\\b.*|^\\d+$")
+        val base = title.substringBefore(" (").trim()
+        val segs = base.split(" - ").map { it.substringBefore(":").trim() }.filter { it.isNotBlank() && !volume.matches(it) }
+        val series = Regex("\\(([^)#]+?)(,\\s*#.*)?\\)").find(title)?.groupValues?.get(1)?.trim().orEmpty()
+        return (listOfNotNull(segs.lastOrNull(), base.substringBefore(":").trim(), series, segs.firstOrNull()))
+            .map { it.trim() }.filter { it.length >= 3 }.distinct().take(3)
+    }
 
     private fun esc(s: String) = s.replace("\\", "").replace("\"", "")
 
@@ -38,7 +46,8 @@ object Adaptacoes {
           SERVICE wikibase:mwapi { bd:serviceParam wikibase:endpoint "www.wikidata.org"; wikibase:api "EntitySearch";
               mwapi:search "${esc(title)}"; mwapi:language "$lang". ?book wikibase:apiOutputItem mwapi:item. }
           ?book wdt:P50 ?au . ?au rdfs:label ?al . FILTER(REGEX(LCASE(STR(?al)), "${esc(author)}"))
-          ?w wdt:P144 ?book . ?w wdt:P31 ?t .
+          { ?w wdt:P144 ?book } UNION { ?book wdt:P527 ?part . ?w wdt:P144 ?part }
+          ?w wdt:P31 ?t .
           OPTIONAL { ?w wdt:P577 ?d } OPTIONAL { ?w wdt:P345 ?im }
           SERVICE wikibase:label { bd:serviceParam wikibase:language "pt,en". }
         } GROUP BY ?w ?wLabel ?tLabel LIMIT 60
@@ -60,7 +69,7 @@ object Adaptacoes {
                 val id = f[0]; val name = f[1]; val kind = f[2]; val year = f[3].toIntOrNull() ?: 0; val imdb = f[4]
                 if (name.startsWith("Q") && name.drop(1).all(Char::isDigit)) return@forEach   // sem nome
                 if (imdb.isBlank() && !screen.containsMatchIn(kind)) return@forEach          // música, peças…
-                if (Regex("(?i)jogo|game|r[aá]dio").containsMatchIn(kind)) return@forEach
+                if (Regex("(?i)jogo|game|r[aá]dio|projet|project|abandon|inacabad|franquia|franchise|trilogia|trilogy").containsMatchIn(kind)) return@forEach
                 val old = all[id]
                 val k = if (old != null && !screen.containsMatchIn(old.kind) && screen.containsMatchIn(kind)) kind else old?.kind ?: kind
                 all[id] = Adaptation(name, if (old != null && old.year > 0) old.year else year, k, imdb.ifBlank { old?.imdb ?: "" })

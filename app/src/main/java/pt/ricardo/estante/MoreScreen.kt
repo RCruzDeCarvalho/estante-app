@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +53,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onReadersChanged: () -> Unit) {
     val ctx = LocalContext.current
@@ -192,8 +197,13 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
         var shelf by remember { mutableStateOf(prefs.ownedShelf) }
+        var shelfEdit by remember { mutableStateOf(false) }
         OutlinedTextField(
-            shelf, { shelf = it.trim(); prefs.ownedShelf = it.trim() }, singleLine = true,
+            shelf, { shelf = it.trim() }, singleLine = true, readOnly = !shelfEdit,
+            trailingIcon = {
+                if (!shelfEdit) TextButton(onClick = { shelfEdit = true }) { Text("Alterar") }
+                else TextButton(enabled = shelf.isNotBlank(), onClick = { prefs.ownedShelf = shelf; shelfEdit = false; toast("Estante guardada") }) { Text("Guardar") }
+            },
             label = { Text("Estante do Goodreads com os livros que tens") }, shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
         )
@@ -231,6 +241,55 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             }) { Text("Refazer tudo") }
         }
 
+        // Categorias nossas
+        var newCat by remember { mutableStateOf(false) }
+        var dropCat by remember { mutableStateOf<String?>(null) }
+        var catsVersion by remember { mutableStateOf(0) }
+        val extras = remember(books, catsVersion) { Classify.all(prefs).filter { it !in Classify.categories } }
+        Text("Categorias criadas por ti", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+            extras.forEach { c ->
+                val n = books.count { it.category == c }
+                androidx.compose.material3.InputChip(
+                    selected = false, onClick = {}, label = { Text("$c ($n)") },
+                    trailingIcon = {
+                        Icon(Icons.Outlined.Close, "Apagar a categoria $c",
+                            modifier = Modifier.size(16.dp).clickable { dropCat = c })
+                    }
+                )
+            }
+            androidx.compose.material3.AssistChip(onClick = { newCat = true }, label = { Text("+ categoria") })
+        }
+        if (newCat) NewCategoryDialog(onDismiss = { newCat = false }) { c ->
+            prefs.customCategories = prefs.customCategories + c
+            newCat = false; catsVersion++
+            toast("Categoria $c criada. Escolhe-a na ficha de cada livro.")
+        }
+        dropCat?.let { c ->
+            val n = books.count { it.category == c }
+            AlertDialog(
+                onDismissRequest = { dropCat = null },
+                title = { Text("Apagar a categoria $c?") },
+                text = { Text(if (n == 0) "Não há livros nesta categoria." else "Os $n livros que lá estão voltam a ser arrumados sozinhos pela app. Os livros não são apagados.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dropCat = null
+                        prefs.customCategories = prefs.customCategories - c
+                        scope.launch {
+                            withContext(Dispatchers.Default) {
+                                synchronized(Library) {
+                                    Library.replaceAll(Library.all.value.map { if (it.category == c) it.copy(category = "", catManual = false, updated = System.currentTimeMillis()) else it })
+                                }
+                                Classify.classifyMissing()
+                            }
+                            catsVersion++; toast("Categoria apagada")
+                        }
+                    }) { Text("Apagar") }
+                },
+                dismissButton = { TextButton(onClick = { dropCat = null }) { Text("Cancelar") } }
+            )
+        }
+
         // Capas
         SectionTitle("Capas")
         val coverRun by Covers.progress.collectAsState()
@@ -257,6 +316,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
         SectionTitle("Chave do Google Books")
         var bkey by remember { mutableStateOf(prefs.booksKey) }
         var testing by remember { mutableStateOf(false) }
+        var keyEdit by remember { mutableStateOf(prefs.booksKey.isBlank()) }
         Text(
             if (prefs.booksKey.isBlank()) "Sem chave, a app partilha com toda a gente um limite muito curto de pedidos ao Google Books. Com uma chave tua (grátis), tens quota própria."
             else if (Net.keyBad) "O Google recusou a chave guardada. Confirma que a copiaste inteira e que a Books API está activada no projecto."
@@ -264,12 +324,14 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             style = MaterialTheme.typography.bodyMedium
         )
         OutlinedTextField(
-            bkey, { bkey = it.trim() }, singleLine = true,
+            bkey, { bkey = it.trim() }, singleLine = true, readOnly = !keyEdit,
             label = { Text("Chave da API") }, placeholder = { Text("AIza…") },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
         )
-        Row(Modifier.padding(top = 8.dp)) {
-            OutlinedButton(enabled = !testing && bkey != prefs.booksKey, onClick = {
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!keyEdit) OutlinedButton(onClick = { keyEdit = true }) { Text("Alterar") }
+            if (keyEdit && prefs.booksKey.isNotBlank()) TextButton(onClick = { bkey = prefs.booksKey; keyEdit = false }) { Text("Cancelar") }
+            if (keyEdit) OutlinedButton(enabled = !testing && bkey != prefs.booksKey, onClick = {
                 testing = true
                 scope.launch {
                     val ok = if (bkey.isBlank()) true else withContext(Dispatchers.IO) { Lookup.testKey(bkey) }
@@ -278,7 +340,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
                         null -> toast("Sem internet para testar a chave")
                         false -> toast("O Google não aceitou esta chave")
                         true -> {
-                            prefs.booksKey = bkey; Net.setKey(bkey)
+                            prefs.booksKey = bkey; Net.setKey(bkey); keyEdit = bkey.isBlank()
                             toast(if (bkey.isBlank()) "Chave removida" else "Chave aceite. Vou retomar as procuras")
                             if (bkey.isNotBlank()) { Categorias.forgetWithoutGoogle(); Covers.forgetWithoutGoogle() }
                             Categorias.stop(); Covers.stop(); Categorias.start(); Covers.start()
@@ -334,6 +396,8 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
     var used by remember { mutableStateOf(Shelf.used(ctx)) }
     var removeWhenRead by remember { mutableStateOf(prefs.removeWhenRead) }
     var confirmClear by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(prefs.scriptUrl.isBlank()) }
+    var askUnlock by remember { mutableStateOf(false) }
 
     Text(
         "A app junta à estante os livros da tua pasta Books. Para ler, descarrega uma cópia para o telemóvel, " +
@@ -357,26 +421,50 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
         }
     } else TextButton(onClick = { showSteps = true }) { Text("Ver como se liga") }
 
+    // Protegidas: só se mudam depois de carregar em Alterar e confirmar, e só ficam guardadas com Guardar
+    val locked = !editing
     OutlinedTextField(
-        url, { url = it; prefs.scriptUrl = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
+        url, { url = it.trim() }, singleLine = true, shape = RoundedCornerShape(12.dp), readOnly = locked,
         label = { Text("URL da aplicação Web do script") }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
     )
     OutlinedTextField(
-        key, { key = it; if (it.isNotBlank()) prefs.scriptKey = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
+        key, { key = it.trim() }, singleLine = true, shape = RoundedCornerShape(12.dp), readOnly = locked,
         label = { Text("Chave do script") },
         supportingText = { Text("No outro telemóvel, põe aqui a mesma chave e o mesmo URL.") },
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
     )
     OutlinedTextField(
-        folder, { folder = it; prefs.driveFolder = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
+        folder, { folder = it.trim() }, singleLine = true, shape = RoundedCornerShape(12.dp), readOnly = locked,
         label = { Text("Pasta do Drive (id)") },
         supportingText = { Text("Se mudares a pasta, copia o script outra vez.") },
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
     )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (locked) OutlinedButton(onClick = { askUnlock = true }) { Text("Alterar") }
+        else {
+            Button(enabled = key.isNotBlank(), onClick = {
+                prefs.scriptUrl = url; prefs.scriptKey = key; prefs.driveFolder = folder
+                editing = false; toast("Ligação guardada")
+            }) { Text("Guardar") }
+            OutlinedButton(onClick = {
+                url = prefs.scriptUrl; key = prefs.scriptKey; folder = prefs.driveFolder; editing = false
+            }) { Text("Cancelar") }
+        }
+        if (locked) TextButton(onClick = {
+            clip.setText(androidx.compose.ui.text.AnnotatedString(key)); toast("Chave copiada")
+        }) { Text("Copiar chave") }
+    }
+    if (askUnlock) AlertDialog(
+        onDismissRequest = { askUnlock = false },
+        title = { Text("Alterar a ligação ao Drive?") },
+        text = { Text("Se o URL, a chave ou a pasta ficarem errados, a app deixa de ver os livros do Drive até os corrigires. Os ficheiros no Drive não são tocados.") },
+        confirmButton = { TextButton(onClick = { askUnlock = false; editing = true }) { Text("Alterar") } },
+        dismissButton = { TextButton(onClick = { askUnlock = false }) { Text("Cancelar") } }
+    )
     if (prefs.lastDriveScan > 0) Text("Última vez " + DateUtils.getRelativeTimeSpanString(prefs.lastDriveScan).toString().lowercase(),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Button(
-        enabled = !scanning && url.startsWith("https://"),
+        enabled = !scanning && !editing && prefs.scriptUrl.startsWith("https://"),
         onClick = {
             scanning = true
             scope.launch {

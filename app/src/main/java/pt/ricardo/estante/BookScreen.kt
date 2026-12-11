@@ -586,18 +586,23 @@ private fun EbookBlock(b: Book, s: RState, onRead: (EFile) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CategoryBlock(b: Book) {
+    val ctx = LocalContext.current
+    val prefs = remember { Prefs(ctx) }
     var menu by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    var newCat by remember { mutableStateOf(false) }
     SectionTitle("Categoria e etiquetas")
     Box {
         OutlinedButton(onClick = { menu = true }) { Text(b.category.ifBlank { "Escolher categoria" }) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            Classify.categories.forEach { c ->
+            Classify.all(prefs).forEach { c ->
                 DropdownMenuItem(
                     text = { Text(c, color = if (c == b.category) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
                     onClick = { menu = false; Library.upsert(b.copy(category = c, catManual = true)) }
                 )
             }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("Nova categoria…") }, onClick = { menu = false; newCat = true })
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
@@ -612,6 +617,11 @@ private fun CategoryBlock(b: Book) {
             )
         }
         androidx.compose.material3.AssistChip(onClick = { adding = true }, label = { Text("+ etiqueta") })
+    }
+    if (newCat) NewCategoryDialog(onDismiss = { newCat = false }) { c ->
+        prefs.customCategories = prefs.customCategories + c
+        Library.upsert(b.copy(category = c, catManual = true))
+        newCat = false
     }
     if (adding) {
         var v by remember { mutableStateOf("") }
@@ -629,4 +639,25 @@ private fun CategoryBlock(b: Book) {
             dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancelar") } }
         )
     }
+}
+
+
+/** Pede o nome de uma categoria nova. Se já existir (sem contar acentos e maiúsculas), usa essa. */
+@Composable
+fun NewCategoryDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+    val ctx = LocalContext.current
+    var v by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nova categoria") },
+        text = { OutlinedTextField(v, { v = it }, singleLine = true, placeholder = { Text("Ex.: Livros de Natal") }) },
+        confirmButton = {
+            TextButton(enabled = v.isNotBlank(), onClick = {
+                val name = v.trim().replace(Regex("\\s+"), " ").replaceFirstChar { it.uppercase() }
+                val same = Classify.all(Prefs(ctx)).firstOrNull { Classify.fold(it) == Classify.fold(name) }
+                onCreate(same ?: name)
+            }) { Text("Criar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
 }

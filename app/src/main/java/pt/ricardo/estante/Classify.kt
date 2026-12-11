@@ -18,6 +18,14 @@ object Classify {
         "Culinária", "Humor", "Arte e viagens", "Referência", "Outros"
     )
 
+    /** As da app, mais as nossas (também as que vieram do outro telemóvel), com Outros no fim. */
+    fun all(prefs: Prefs): List<String> {
+        val base = categories - "Outros"
+        val extra = (prefs.customCategories + Library.all.value.filter { !it.deleted }.map { it.category })
+            .filter { it.isNotBlank() && it !in categories }.distinct().sortedBy { fold(it) }
+        return base + extra + "Outros"
+    }
+
     fun fold(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
 
     /** Apelido (ou nome) do autor → categoria. */

@@ -287,6 +287,11 @@ class Prefs(c: Context) {
             p.edit().putString("script_key", k).apply(); k
         }
 
+    /** Categorias criadas por nós, além das da app. */
+    var customCategories: List<String>
+        get() = p.getString("custom_categories", "")!!.split('\n').filter { it.isNotBlank() }
+        set(v) { p.edit().putString("custom_categories", v.distinct().joinToString("\n")).apply() }
+
     /** Língua da voz escolhida à mão para um livro ("" = automática). */
     fun ttsLang(bookId: String) = p.getString("tts_lang_$bookId", "")!!
     fun setTtsLang(bookId: String, tag: String) { p.edit().putString("tts_lang_$bookId", tag).apply() }

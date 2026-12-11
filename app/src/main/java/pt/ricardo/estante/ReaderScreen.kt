@@ -163,6 +163,8 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
     var theme by remember { mutableStateOf(themes.firstOrNull { it.id == prefs.readerTheme } ?: themes[0]) }
     var web by remember { mutableStateOf<WebView?>(null) }
     var paged by remember { mutableStateOf(prefs.pagedReader) }
+    var viewW by remember { mutableIntStateOf(0) }   // tamanho da vista em px CSS
+    var viewH by remember { mutableIntStateOf(0) }
 
     val list = chapters?.getOrNull()
     val total = list?.sumOf { it.size.coerceAtLeast(1) }?.toFloat() ?: 1f
@@ -188,12 +190,17 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             "img,svg{max-width:100% !important;height:auto !important}" +
             "a{color:${hex(t.link)} !important}" +
             "body .est-now{background-color:${hex(t.link)}1F !important;box-shadow:0 0 0 6px ${hex(t.link)}1F;border-radius:4px;transition:background-color .3s}"
-        // Páginas: o texto é partido em colunas do tamanho do ecrã, com margem, e anda-se de lado
+        // Páginas: o texto é partido em colunas do tamanho do ecrã, com margem, e anda-se de lado.
+        // Usa-se o tamanho real da vista (em px CSS), porque o vh/vw da WebView nem sempre é fiável.
+        val hCss = if (viewH > 100) "${viewH}px" else "100vh"
+        val wCss = if (viewW > 100) "${viewW}px" else "100vw"
+        val colCss = if (viewW > 100) "${viewW - 48}px" else "calc(100vw - 48px)"
+        val imgCss = if (viewH > 100) "${viewH - 90}px" else "calc(100vh - 90px)"
         val pages = if (!paged) "" else
             "html{height:100% !important;overflow:hidden !important}" +
-            "body{height:100vh !important;max-width:none !important;margin:0 !important;padding:30px 24px 44px !important;" +
-            "box-sizing:border-box !important;column-width:calc(100vw - 48px) !important;column-gap:48px !important;column-fill:auto !important;overflow:visible !important}" +
-            "img,svg{max-height:calc(100vh - 90px) !important;object-fit:contain;break-inside:avoid}" +
+            "body{height:$hCss !important;width:$wCss !important;min-height:0 !important;max-width:none !important;margin:0 !important;padding:30px 24px 44px !important;" +
+            "box-sizing:border-box !important;column-width:$colCss !important;column-gap:48px !important;column-fill:auto !important;overflow:visible !important;float:none !important;position:static !important}" +
+            "img,svg{max-height:$imgCss !important;object-fit:contain;break-inside:avoid}" +
             "p{orphans:2;widows:2}"
         return (base + pages).replace("'", "\\'")
     }
@@ -201,21 +208,23 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
     fun styleJs(restore: Float?) = """
         (function(){
           var P=${if (paged) "true" else "false"};
+          window.__estW=${if (viewW > 100) viewW else 0};
+          window.__estWd=function(){return window.__estW||document.documentElement.clientWidth||innerWidth;};
           var keep=(window.__estPaged&&P&&window.__estF!=null)?window.__estF:null;
           window.__estPaged=P;
           var s=document.getElementById('estante-css');
           if(!s){s=document.createElement('style');s.id='estante-css';(document.head||document.documentElement).appendChild(s);}
           s.textContent='${css()}';
           if(!window.__estFind){
-            window.__estPages=function(){return Math.max(1,Math.ceil((document.documentElement.scrollWidth-2)/innerWidth));};
-            window.__estCur=function(){return Math.round(scrollX/innerWidth);};
+            window.__estPages=function(){return Math.max(1,Math.ceil((document.documentElement.scrollWidth-2)/__estWd()));};
+            window.__estCur=function(){return Math.round(scrollX/__estWd());};
             window.__estReport=function(){
               if(window.__estPaged){var n=__estPages(),p=Math.min(__estCur(),n-1);window.__estF=n>1?p/(n-1):1;Est.pos(window.__estF,p>=n-1);}
               else{var m=document.documentElement.scrollHeight-innerHeight;Est.pos(m>0?scrollY/m:1,scrollY>=m-4);}
             };
             window.__estGo=function(p,smooth){
               var n=__estPages(); p=Math.max(0,Math.min(n-1,p));
-              window.scrollTo({left:p*innerWidth,top:0,behavior:(smooth&&Math.abs(p-__estCur())<=1)?'smooth':'auto'});
+              window.scrollTo({left:p*__estWd(),top:0,behavior:(smooth&&Math.abs(p-__estCur())<=1)?'smooth':'auto'});
               var n2=n; window.__estF=n2>1?p/(n2-1):1; Est.pos(window.__estF,p>=n2-1);
             };
             window.__estPage=function(d){
@@ -241,7 +250,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                 e.classList.add('est-now');
                 if(window.__estPaged){
                   var rr=e.getClientRects()[0]||e.getBoundingClientRect();
-                  var pg=Math.floor((rr.left+scrollX+4)/innerWidth);
+                  var pg=Math.floor((rr.left+scrollX+4)/__estWd());
                   if(pg!==__estCur())__estGo(pg,true);
                 } else {
                   var r=e.getBoundingClientRect();
@@ -253,7 +262,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             window.__estFirst=function(){
               var b=window.__estBlocks();
               for(var i=0;i<b.length;i++){var r=b[i][0].getBoundingClientRect();
-                if(r.bottom>8&&r.right>0&&r.left<innerWidth)return b[i][1].substring(0,80);}
+                if(r.bottom>8&&r.right>0&&r.left<__estWd())return b[i][1].substring(0,80);}
               return '';};
             window.__estWithin=function(f){
               var e=document.querySelector('.est-now'); if(!e||!window.__estPaged)return;
@@ -261,13 +270,13 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
               for(i=0;i<rs.length;i++)tot+=rs[i].height*rs[i].width;
               if(!tot)return;
               for(i=0;i<rs.length;i++){acc+=rs[i].height*rs[i].width; if(acc/tot>=f)break;}
-              var r=rs[Math.min(i,rs.length-1)], pg=Math.floor((r.left+scrollX+4)/innerWidth);
+              var r=rs[Math.min(i,rs.length-1)], pg=Math.floor((r.left+scrollX+4)/__estWd());
               if(pg>__estCur())__estGo(pg,true);
             };
             window.__estSelAt=function(){
               var sel=getSelection(); if(!sel.rangeCount)return 0;
               var r=sel.getRangeAt(0).getClientRects()[0]||sel.getRangeAt(0).getBoundingClientRect();
-              if(window.__estPaged){var n=__estPages(),pg=Math.floor((r.left+scrollX+4)/innerWidth);return n>1?pg/(n-1):0;}
+              if(window.__estPaged){var n=__estPages(),pg=Math.floor((r.left+scrollX+4)/__estWd());return n>1?pg/(n-1):0;}
               var m=document.documentElement.scrollHeight-innerHeight; return m>0?Math.max(0,Math.min(1,(r.top+scrollY)/m)):0;
             };
             window.__estQuote=function(k0){
@@ -276,7 +285,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                 for(i=0;i<b.length;i++){ if(b[i][1].indexOf(k)>=0)break; } }
               if(i>=b.length)return false;
               var e=b[i][0];
-              if(window.__estPaged){var rr=e.getClientRects()[0]||e.getBoundingClientRect(); __estGo(Math.floor((rr.left+scrollX+4)/innerWidth),false);}
+              if(window.__estPaged){var rr=e.getClientRects()[0]||e.getBoundingClientRect(); __estGo(Math.floor((rr.left+scrollX+4)/__estWd()),false);}
               else{var r=e.getBoundingClientRect(); window.scrollTo(0,scrollY+r.top-innerHeight*0.25);}
               e.classList.add('est-now'); setTimeout(function(){e.classList.remove('est-now');},4000);
               return true;
@@ -399,6 +408,20 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                     .then(Modifier),
                 factory = { c ->
                     WebView(c).apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                        isVerticalScrollBarEnabled = false
+                        isHorizontalScrollBarEnabled = false
+                        overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                        addOnLayoutChangeListener { v, l, t, rr, bb, _, _, _, _ ->
+                            val d = v.resources.displayMetrics.density
+                            val nw = ((rr - l) / d).toInt(); val nh = ((bb - t) / d).toInt()
+                            if (nw > 100 && nh > 100 && (nw != viewW || nh != viewH)) {
+                                val first = viewW == 0
+                                viewW = nw; viewH = nh
+                                // Tamanho novo (ou o primeiro a sério): refaz as páginas no mesmo ponto
+                                if (!first || shown) (v as WebView).evaluateJavascript(styleJs(null), null)
+                            }
+                        }
                         setBackgroundColor(theme.bg.toArgb())
                         alpha = 0f
                         settings.javaScriptEnabled = true

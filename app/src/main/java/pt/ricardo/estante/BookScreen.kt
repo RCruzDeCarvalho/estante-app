@@ -204,6 +204,7 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                 }
 
                 SynopsisBlock(b)
+                AdaptationsBlock(b)
 
                 // A minha leitura
                 SectionTitle("A leitura de ${r.meName}")
@@ -837,6 +838,47 @@ private fun QuoteRow(b: Book, q: Quote, onGo: () -> Unit, onDelete: () -> Unit) 
             }) { Icon(Icons.Outlined.Share, "Partilhar citação", tint = MaterialTheme.colorScheme.outline) }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Outlined.Delete, "Apagar citação", tint = MaterialTheme.colorScheme.outline)
+            }
+        }
+    }
+}
+
+
+/** Filmes e séries baseados no livro. Só aparece quando há alguma, ou enquanto ainda não se procurou. */
+@Composable
+private fun AdaptationsBlock(b: Book) {
+    val ctx = LocalContext.current
+    val toast = LocalToast.current
+    val scope = rememberCoroutineScope()
+    var searching by remember(b.id) { mutableStateOf(false) }
+    if (b.adaptations.isEmpty() && b.adaptChecked > 0) return
+    SectionTitle("No cinema e na televisão")
+    if (b.adaptations.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Ainda não procurei se este livro deu filme ou série.", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        TextButton(enabled = !searching, onClick = {
+            searching = true
+            scope.launch {
+                val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Adaptacoes.check(b) }
+                searching = false
+                toast(when { r == null -> "Sem resposta do Wikidata. Tenta mais tarde."; r.isEmpty() -> "Não encontrei filmes nem séries"; else -> "Encontrei ${r.size}" })
+            }
+        }) { Text(if (searching) "A procurar…" else "Procurar") }
+    }
+    b.adaptations.forEach { a ->
+        val open = a.imdb.isNotBlank()
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().then(if (open) Modifier.clickable {
+                runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.imdb.com/title/${a.imdb}/"))) }
+            } else Modifier).padding(vertical = 8.dp)
+        ) {
+            Text("🎬", modifier = Modifier.padding(end = 12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(a.title, style = MaterialTheme.typography.bodyLarge)
+                Text(listOfNotNull(a.kind.ifBlank { null }, if (a.year > 0) a.year.toString() else null).joinToString(" · ") +
+                    if (open) " · ver no IMDb" else "",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

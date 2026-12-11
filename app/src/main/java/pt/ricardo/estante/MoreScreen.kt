@@ -333,6 +333,25 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             modifier = Modifier.padding(top = 10.dp)
         ) { Text("Procurar agora") }
 
+        // Filmes e séries
+        SectionTitle("Filmes e séries")
+        val adRun by Adaptacoes.progress.collectAsState()
+        val withFilm = books.count { it.adaptations.isNotEmpty() }
+        val unchecked = books.count { it.adaptChecked == 0L && it.author.isNotBlank() }
+        Text(
+            (if (withFilm > 0) "$withFilm livros deram filme ou série. " else "") +
+                when {
+                    adRun != null -> "A procurar no Wikidata, devagar, para não abusar…"
+                    unchecked > 0 -> "Faltam ver $unchecked livros. A app procura-os sozinha no Wikidata."
+                    else -> "Já procurei em todos. Volto a ver de seis em seis meses."
+                },
+            style = MaterialTheme.typography.bodyMedium
+        )
+        adRun?.let { (done, total) ->
+            LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            Text("$done de $total", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+        }
+
         // Chave do Google Books
         SectionTitle("Chave do Google Books")
         var bkey by remember { mutableStateOf(prefs.booksKey) }

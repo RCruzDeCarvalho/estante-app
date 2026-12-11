@@ -127,6 +127,7 @@ fun App() {
         CoverPhotos.uploadPending(ctx)   // capas tiradas sem internet ou antes de ligar o Drive
         Categorias.start()   // livros em Outros, em segundo plano
         Sinopses.start()     // sinopses que faltam
+        Adaptacoes.start()   // filmes e séries (Wikidata, devagar)
         Covers.start()       // capas que faltam, em segundo plano (as duas partilham o ritmo dos pedidos)
     }
 

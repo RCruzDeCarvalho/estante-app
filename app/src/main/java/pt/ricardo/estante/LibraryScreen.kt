@@ -156,6 +156,7 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                         "lent" -> b.loan != null
                         "other" -> b.state(r.other).status == St.READ
                         "none" -> s.isBlank()
+                        "film" -> b.adaptations.isNotEmpty()
                         else -> s == f
                     }
                 }
@@ -230,7 +231,8 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                         "Leitura",
                         listOf(
                             St.TO_READ to "Por ler", St.READING to "A ler", St.READ to "Lidos", St.DROPPED to "Desisti",
-                            "none" to "Sem estado", "lent" to "Emprestados", "other" to "Lidos por ${r.otherName}"
+                            "none" to "Sem estado", "lent" to "Emprestados", "other" to "Lidos por ${r.otherName}",
+                            "film" to "Com filme ou série"
                         ),
                         reads, { readS = it.joined() }, Modifier.weight(1f)
                     )

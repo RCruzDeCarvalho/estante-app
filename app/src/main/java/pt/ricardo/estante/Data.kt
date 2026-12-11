@@ -67,6 +67,9 @@ data class Quote(
     val located get() = file.isNotBlank() && ch >= 0
 }
 
+/** Filme ou série baseado no livro (vem do Wikidata). */
+data class Adaptation(val title: String, val year: Int = 0, val kind: String = "", val imdb: String = "")
+
 /** Pedido para abrir o leitor numa citação (lido uma vez pelo leitor). */
 object ReaderJump {
     @Volatile var pending: Pair<String, Quote>? = null
@@ -90,6 +93,8 @@ data class Book(
     val added: String = "",        // yyyy-MM-dd
     val notes: String = "",
     val synopsis: String = "",
+    val adaptations: List<Adaptation> = emptyList(),
+    val adaptChecked: Long = 0L,     // quando se procuraram adaptações (0 = nunca)
     val quotes: List<Quote> = emptyList(),
     val loan: Loan? = null,
     val files: List<EFile> = emptyList(),
@@ -155,6 +160,8 @@ object Json {
             .put("owned", b.owned).put("location", b.location)
             .put("shelves", JSONArray(b.shelves)).put("goodreadsId", b.goodreadsId)
             .put("added", b.added).put("notes", b.notes).put("synopsis", b.synopsis).put("quotes", q)
+            .put("adaptations", JSONArray().apply { b.adaptations.forEach { a -> put(JSONObject().put("title", a.title).put("year", a.year).put("kind", a.kind).put("imdb", a.imdb)) } })
+            .put("adaptChecked", b.adaptChecked)
             .put("loan", b.loan?.let { JSONObject().put("to", it.to).put("since", it.since) } ?: JSONObject.NULL)
             .put("files", fs).put("category", b.category).put("tags", JSONArray(b.tags)).put("catManual", b.catManual)
             .put("states", st).put("updated", b.updated).put("deleted", b.deleted)
@@ -180,7 +187,9 @@ object Json {
             year = o.optInt("year"), publisher = o.optString("publisher"), cover = o.optString("cover"),
             format = o.optString("format", Fmt.PAPER), owned = o.optBoolean("owned", true),
             location = o.optString("location"), shelves = sh, goodreadsId = o.optString("goodreadsId"),
-            added = o.optString("added"), notes = o.optString("notes"), synopsis = o.optString("synopsis"), quotes = qs, loan = loan, files = fs,
+            added = o.optString("added"), notes = o.optString("notes"), synopsis = o.optString("synopsis"), quotes = qs,
+            adaptations = o.optJSONArray("adaptations")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.map { Adaptation(it.optString("title"), it.optInt("year"), it.optString("kind"), it.optString("imdb")) } } ?: emptyList(),
+            adaptChecked = o.optLong("adaptChecked"), loan = loan, files = fs,
             category = o.optString("category"), catManual = o.optBoolean("catManual"),
             tags = o.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             states = st, updated = o.optLong("updated"), deleted = o.optBoolean("deleted")

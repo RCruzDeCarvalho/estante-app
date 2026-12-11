@@ -132,7 +132,13 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
 
     val chapters by produceState<Result<List<Chapter>>?>(null, file.id) {
         value = withContext(Dispatchers.IO) {
-            runCatching { Ebooks.prepare(Shelf.file(ctx, file), file.ext, Shelf.prepared(ctx, file)) }
+            runCatching { Ebooks.prepare(Shelf.file(ctx, file), file.ext, Shelf.prepared(ctx, file)) }.also {
+                // A sinopse que vem dentro do ficheiro, se o livro ainda não tiver nenhuma
+                val d = Ebooks.description(Shelf.prepared(ctx, file))
+                if (d.isNotBlank()) synchronized(Library) {
+                    Library.get(b.id)?.let { cur -> if (cur.synopsis.isBlank()) Library.upsert(cur.copy(synopsis = d)) }
+                }
+            }
         }
     }
     val saved = b.state(r.me).epos

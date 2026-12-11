@@ -39,17 +39,17 @@ object Net {
     }
 
     /** Procura com pausa automática do Google quando ele pede calma. null = sem internet. */
-    suspend fun enrich(b: Book, status: MutableStateFlow<String>): Lookup.Enriched? {
+    suspend fun enrich(b: Book, status: MutableStateFlow<String>, wantDesc: Boolean = false): Lookup.Enriched? {
         turn()
         val useGoogle = googleOn
-        val e = try { Lookup.enrich(b, useGoogle) } catch (_: Lookup.Busy) {
+        val e = try { Lookup.enrich(b, useGoogle, wantDesc) } catch (_: Lookup.Busy) {
             // Sem chave, a quota partilhada volta depressa. Com chave, é a quota do dia que acabou.
             googlePauseUntil = System.currentTimeMillis() + (if (hasKey) 3 * 3_600_000L else 30 * 60_000L)
-            runCatching { Lookup.enrich(b, useGoogle = false) }.getOrNull()
+            runCatching { Lookup.enrich(b, useGoogle = false, wantDesc = wantDesc) }.getOrNull()
         } catch (_: Lookup.BadKey) {
             keyBad = true
             Lookup.googleKey = ""      // segue sem chave até ser corrigida em Mais
-            runCatching { Lookup.enrich(b, useGoogle) }.getOrNull()
+            runCatching { Lookup.enrich(b, useGoogle, wantDesc) }.getOrNull()
         }
         status.value = when {
             keyBad -> "O Google não aceitou a tua chave. A procurar sem ela"
@@ -106,6 +106,9 @@ abstract class Pass(private val fileName: String) {
         runCatching { file?.writeText(tries.entries.joinToString("\n") { "${it.key}\t${it.value.at}\t${if (it.value.google) 1 else 0}" }) }
     }
 
+    /** Esta procura quer também a sinopse (faz mais perguntas, por isso só a das sinopses). */
+    open val wantDesc = false
+
     /** O livro precisa desta procura? force = também os que já foram procurados. */
     abstract fun wants(b: Book, force: Boolean): Boolean
 
@@ -126,13 +129,15 @@ abstract class Pass(private val fileName: String) {
                     progress.value = i to todo.size
                     val cur0 = Library.get(b.id) ?: continue
                     if (!wants(cur0, force)) continue          // entretanto já ficou resolvido
-                    val e = Net.enrich(cur0, status)
+                    val e = Net.enrich(cur0, status, wantDesc)
                     if (e == null) { status.value = "Sem ligação à internet. Continua quando houver"; break }
                     remember(b.id, e.sure)
                     synchronized(Library) {
                         Library.get(b.id)?.let { cur ->
-                            val (nb, ok) = apply(cur, e)
+                            var (nb, ok) = apply(cur, e)
                             if (ok) found++
+                            // Qualquer procura aproveita a sinopse que vier na resposta
+                            if (nb.synopsis.isBlank() && e.desc.isNotBlank()) nb = nb.copy(synopsis = e.desc)
                             if (nb != cur) Library.upsert(nb)
                         }
                     }
@@ -170,4 +175,12 @@ object Categorias : Pass("procuras_categorias.tsv") {
         if (r.category == "Outros") return nb to false
         return nb.copy(category = r.category, tags = (cur.tags + r.tags).distinct().take(5)) to true
     }
+}
+
+/** Sinopses em falta. */
+object Sinopses : Pass("procuras_sinopses.tsv") {
+    override val wantDesc = true
+    override fun wants(b: Book, force: Boolean) = b.synopsis.isBlank()
+    override fun apply(cur: Book, e: Lookup.Enriched): Pair<Book, Boolean> =
+        if (cur.synopsis.isBlank() && e.desc.isNotBlank()) cur.copy(synopsis = e.desc) to true else cur to false
 }

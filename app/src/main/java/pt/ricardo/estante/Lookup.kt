@@ -198,14 +198,33 @@ object Lookup {
 
     /** Capa e texto para arrumar (categorias e descrição), numa só procura. null = sem resposta. */
     /** sure = false: não se pôde perguntar ao Google, por isso "sem capa" ainda não é certo. */
-    data class Enriched(val cover: String, val text: String, val sure: Boolean = true)
+    data class Enriched(val cover: String, val text: String, val sure: Boolean = true, val desc: String = "")
+
+    /** Texto simples a partir de HTML (as sinopses do Google vêm muitas vezes com <p> e <b>). */
+    fun plain(html: String): String {
+        val t = SpeechText.decode(html)
+            .replace(Regex("(?i)<br\\s*/?>|</p>|</div>"), "\n")
+            .replace(Regex("<[^>]+>"), "")
+        return SpeechText.decode(t)   // às vezes vem codificado duas vezes
+            .split('\n').map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }
+            .joinToString("\n\n").take(2500)
+    }
+
+    /** A sinopse da obra no Open Library (key = "/works/OL…W"). */
+    private fun olDescription(key: String): String {
+        val (_, json) = fetch("https://openlibrary.org$key.json")
+        val o = json?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return ""
+        val d = o.opt("description")
+        val raw = when (d) { is JSONObject -> d.optString("value"); is String -> d; else -> "" }
+        return plain(raw.substringBefore("----------").substringBefore("([source]"))
+    }
 
     /**
      * Procura capa e categorias. Devolve null se não houve ligação.
      * Lança Busy se o Google Books disser que há pedidos a mais (aí espera-se e tenta-se de novo).
      * Só se conclui "não há capa" quando o Google respondeu mesmo e não a tinha.
      */
-    fun enrich(b: Book, useGoogle: Boolean = true): Enriched? {
+    fun enrich(b: Book, useGoogle: Boolean = true, wantDesc: Boolean = false): Enriched? {
         val queries = buildList {
             if (b.isbn.isNotBlank()) add("isbn:${b.isbn}")
             val t = cleanTitle(b.title)
@@ -214,7 +233,7 @@ object Lookup {
             if (t.isNotBlank() && a.isNotBlank()) add("$t $a")      // procura mais solta, se a exacta falhar
         }
         var googleOk = false
-        var cover = ""; var text = ""
+        var cover = ""; var text = ""; var desc = ""
         for (q in if (useGoogle) queries else emptyList()) {
             val (code, json) = fetch(gb("q=${enc(q)}&maxResults=3"))
             if (code == 400 && googleKey.isNotBlank()) throw BadKey()
@@ -228,30 +247,32 @@ object Lookup {
                 val v = items.getJSONObject(i).optJSONObject("volumeInfo") ?: continue
                 if (cover.isBlank()) cover = v.optJSONObject("imageLinks")?.let { it.optString("thumbnail").ifBlank { it.optString("smallThumbnail") } }
                     ?.replace("http://", "https://")?.replace("&edge=curl", "") ?: ""
+                if (desc.isBlank()) v.optString("description").takeIf { it.length >= 60 }?.let { desc = plain(it) }
                 if (text.isBlank()) {
                     val cats = v.optJSONArray("categories")?.let { a -> (0 until a.length()).joinToString(" ") { a.getString(it) } } ?: ""
                     val desc = v.optString("description").take(400)
                     if (cats.isNotBlank() || desc.isNotBlank()) text = "$cats $desc"
                 }
             }
-            if (cover.isNotBlank() && text.isNotBlank()) break
+            if (cover.isNotBlank() && text.isNotBlank() && (desc.isNotBlank() || !wantDesc)) break
         }
         // Open Library: capa e assuntos
-        if (cover.isBlank() || text.isBlank()) {
+        if (cover.isBlank() || text.isBlank() || (wantDesc && desc.isBlank())) {
             val t = cleanTitle(b.title)
             if (t.isNotBlank()) {
-                val (_, json) = fetch("https://openlibrary.org/search.json?title=${enc(t)}&author=${enc(Insights.firstAuthor(b.author))}&limit=3&fields=cover_i,subject")
+                val (_, json) = fetch("https://openlibrary.org/search.json?title=${enc(t)}&author=${enc(Insights.firstAuthor(b.author))}&limit=3&fields=key,cover_i,subject")
                 val docs = json?.let { runCatching { JSONObject(it).getJSONArray("docs") }.getOrNull() }
                 if (docs != null) for (i in 0 until docs.length()) {
                     val d = docs.getJSONObject(i)
                     val id = d.optInt("cover_i")
                     if (cover.isBlank() && id > 0) cover = "https://covers.openlibrary.org/b/id/$id-M.jpg"
                     if (text.isBlank()) d.optJSONArray("subject")?.let { a -> text = (0 until minOf(a.length(), 15)).joinToString(" ") { a.getString(it) } }
+                    if (wantDesc && desc.isBlank() && i == 0) d.optString("key").takeIf { it.startsWith("/works/") }?.let { desc = olDescription(it) }
                 }
             }
         }
-        if (useGoogle && !googleOk && cover.isBlank()) return null      // o Google não respondeu: não dá para concluir nada
-        return Enriched(cover, text, sure = useGoogle && googleOk)
+        if (useGoogle && !googleOk && cover.isBlank() && desc.isBlank()) return null      // o Google não respondeu: não dá para concluir nada
+        return Enriched(cover, text, sure = useGoogle && googleOk, desc = desc)
     }
 
     /** Procura só a capa de um livro que já está na estante. */

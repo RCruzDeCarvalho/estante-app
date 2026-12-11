@@ -29,6 +29,14 @@ object Ebooks {
         }.takeIf { it.isNotEmpty() }
     }
 
+    /** Sinopse que vem dentro do ficheiro do livro (EPUB dc:description, MOBI EXTH 103). */
+    fun description(dir: File): String = File(dir, "sinopse.txt").takeIf { it.exists() }?.readText().orEmpty()
+
+    private fun saveDescription(dir: File, raw: String) {
+        val t = Lookup.plain(raw)
+        if (t.length >= 40) File(dir, "sinopse.txt").writeText(t)
+    }
+
     private fun saveIndex(dir: File, ch: List<Chapter>) {
         index(dir).writeText(ch.joinToString("\n") { "${it.title.replace('\t', ' ').replace('\n', ' ')}\t${it.path}\t${it.size}" })
     }
@@ -91,6 +99,8 @@ object Ebooks {
         val opfFile = File(dir, opfPath)
         val opf = opfFile.readText()
         val base = opfPath.substringBeforeLast('/', "")
+        Regex("""<dc:description\b[^>]*>(.*?)</dc:description>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+            .find(opf)?.groupValues?.get(1)?.let { saveDescription(dir, it) }
 
         data class Item(val href: String, val type: String, val props: String)
         val items = HashMap<String, Item>()
@@ -143,7 +153,7 @@ object Ebooks {
         ((b[o].toLong() and 0xff) shl 24) or ((b[o + 1].toLong() and 0xff) shl 16) or ((b[o + 2].toLong() and 0xff) shl 8) or (b[o + 3].toLong() and 0xff)
     private fun u64(b: ByteArray, o: Int): Long = (u32(b, o) shl 32) or u32(b, o + 4)
 
-    data class MobiText(val title: String, val author: String, val html: String, val images: Map<Int, ByteArray>)
+    data class MobiText(val title: String, val author: String, val html: String, val images: Map<Int, ByteArray>, val desc: String = "")
 
     fun readMobi(data: ByteArray): MobiText {
         val type = String(data, 60, 8, Charsets.ISO_8859_1)
@@ -158,7 +168,7 @@ object Ebooks {
         var encoding = 1252L
         var extraFlags = 0
         var firstImage = -1
-        var title = ""; var author = ""
+        var title = ""; var author = ""; var desc = ""
         var huffOff = 0; var huffCount = 0
         if (r0.size > 20 && String(r0, 16, 4, Charsets.ISO_8859_1) == "MOBI") {
             val hlen = u32(r0, 20).toInt()
@@ -177,7 +187,7 @@ object Ebooks {
                         val t = u32(r0, o).toInt(); val l = u32(r0, o + 4).toInt()
                         if (l < 8 || o + l > r0.size) return@repeat
                         val v = String(r0, o + 8, l - 8, if (encoding == 65001L) Charsets.UTF_8 else Charset.forName("windows-1252"))
-                        when (t) { 100 -> if (author.isBlank()) author = v; 503 -> title = v }
+                        when (t) { 100 -> if (author.isBlank()) author = v; 503 -> title = v; 103 -> desc = v }
                         o += l
                     }
                 }
@@ -210,7 +220,7 @@ object Ebooks {
                 if (idx in 0 until n && !images.containsKey(k)) images[k] = rec(idx)
             }
         }
-        return MobiText(title.trim(), author.trim(), html, images)
+        return MobiText(title.trim(), author.trim(), html, images, desc.trim())
     }
 
     private fun trailing(r: ByteArray, flags: Int): Int {
@@ -347,6 +357,7 @@ object Ebooks {
 
     fun mobi(data: ByteArray, dir: File): List<Chapter> {
         val m = readMobi(data)
+        if (m.desc.isNotBlank()) saveDescription(dir, m.desc)
         val names = HashMap<Int, String>()
         m.images.forEach { (k, b) ->
             val name = "img_$k.${imgExt(b)}"

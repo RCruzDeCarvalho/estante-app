@@ -67,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -197,6 +198,8 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                         }
                     }
                 }
+
+                SynopsisBlock(b)
 
                 // A minha leitura
                 SectionTitle("A leitura de ${r.meName}")
@@ -449,6 +452,7 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
     var isbn by remember { mutableStateOf(b.isbn13.ifBlank { b.isbn10 }) }
     var publisher by remember { mutableStateOf(b.publisher) }
     var cover by remember { mutableStateOf(b.cover) }
+    var synopsis by remember { mutableStateOf(b.synopsis) }
     val ctx = LocalContext.current
     val toast = LocalToast.current
     val scope = rememberCoroutineScope()
@@ -481,6 +485,7 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
                 }
                 OutlinedTextField(isbn, { isbn = it }, label = { Text("ISBN") }, singleLine = true)
                 OutlinedTextField(publisher, { publisher = it }, label = { Text("Editora") }, singleLine = true)
+                OutlinedTextField(synopsis, { synopsis = it }, label = { Text("Sinopse") }, minLines = 3, maxLines = 8)
                 Text("Capa", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Cover(b.copy(cover = cover), 56.dp)
@@ -513,7 +518,7 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
                     b.copy(
                         category = re?.category ?: b.category,
                         tags = re?.let { (it.tags + b.tags).distinct().take(5) } ?: b.tags,
-                        title = title.trim(), author = author.trim(), pages = pages.toIntOrNull() ?: 0,
+                        title = title.trim(), author = author.trim(), pages = pages.toIntOrNull() ?: 0, synopsis = synopsis.trim(),
                         year = year.toIntOrNull() ?: 0, publisher = publisher.trim(), cover = cover.trim().ifBlank { if (b.cover == "-") "-" else "" },
                         isbn13 = if (clean.length == 13) clean else b.isbn13.takeIf { clean.isBlank() } ?: "",
                         isbn10 = if (clean.length == 10) clean else b.isbn10.takeIf { clean.isBlank() } ?: ""
@@ -697,4 +702,45 @@ fun NewCategoryDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
+}
+
+
+/** Sinopse do livro, dobrada em poucas linhas até se tocar em Ler mais. */
+@Composable
+private fun SynopsisBlock(b: Book) {
+    val scope = rememberCoroutineScope()
+    val toast = LocalToast.current
+    var open by remember(b.id) { mutableStateOf(false) }
+    var searching by remember(b.id) { mutableStateOf(false) }
+    SectionTitle("Sinopse")
+    if (b.synopsis.isNotBlank()) {
+        Text(
+            b.synopsis, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp)),
+            maxLines = if (open) Int.MAX_VALUE else 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.animateContentSize().clickable { open = !open }
+        )
+        if (b.synopsis.length > 320) TextButton(onClick = { open = !open }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+            Text(if (open) "Ler menos" else "Ler mais")
+        }
+    } else Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "Ainda sem sinopse. A app vai procurá-la sozinha.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(enabled = !searching, onClick = {
+            searching = true
+            scope.launch {
+                val e = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { Net.enrich(b, kotlinx.coroutines.flow.MutableStateFlow(""), wantDesc = true) }.getOrNull()
+                }
+                searching = false
+                val d = e?.desc.orEmpty()
+                if (d.isNotBlank()) synchronized(Library) {
+                    Library.get(b.id)?.let { cur -> if (cur.synopsis.isBlank()) Library.upsert(cur.copy(synopsis = d)) }
+                }
+                toast(when { e == null -> "Sem internet"; d.isBlank() -> "Não encontrei sinopse. Podes escrevê-la em Editar dados."; else -> "Sinopse encontrada" })
+            }
+        }) { Text(if (searching) "A procurar…" else "Procurar agora") }
+    }
 }

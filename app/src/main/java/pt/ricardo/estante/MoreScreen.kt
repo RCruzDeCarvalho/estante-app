@@ -312,6 +312,27 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             modifier = Modifier.padding(top = 10.dp)
         ) { Text(if (missing > 0) "Procurar agora" else "Tentar outra vez as que faltam") }
 
+        // Sinopses
+        SectionTitle("Sinopses")
+        val synRun by Sinopses.progress.collectAsState()
+        val noSyn = books.count { it.synopsis.isBlank() }
+        Text(
+            when {
+                synRun != null -> Sinopses.status.value + "…"
+                noSyn > 0 -> "Faltam sinopses a $noSyn livros. A app procura-as no Google Books e no Open Library, e nos próprios ficheiros dos e-books quando os abres."
+                else -> "Todos os livros têm sinopse."
+            },
+            style = MaterialTheme.typography.bodyMedium
+        )
+        synRun?.let { (done, total) ->
+            LinearProgressIndicator(progress = { done.toFloat() / total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            Text("$done de $total", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+        }
+        if (synRun == null && noSyn > 0) OutlinedButton(
+            onClick = { Sinopses.start(force = true) { n -> scope.launch { toast("Encontrei $n sinopses") } } },
+            modifier = Modifier.padding(top = 10.dp)
+        ) { Text("Procurar agora") }
+
         // Chave do Google Books
         SectionTitle("Chave do Google Books")
         var bkey by remember { mutableStateOf(prefs.booksKey) }
@@ -342,8 +363,8 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
                         true -> {
                             prefs.booksKey = bkey; Net.setKey(bkey); keyEdit = bkey.isBlank()
                             toast(if (bkey.isBlank()) "Chave removida" else "Chave aceite. Vou retomar as procuras")
-                            if (bkey.isNotBlank()) { Categorias.forgetWithoutGoogle(); Covers.forgetWithoutGoogle() }
-                            Categorias.stop(); Covers.stop(); Categorias.start(); Covers.start()
+                            if (bkey.isNotBlank()) { Categorias.forgetWithoutGoogle(); Covers.forgetWithoutGoogle(); Sinopses.forgetWithoutGoogle() }
+                            Categorias.stop(); Covers.stop(); Sinopses.stop(); Categorias.start(); Sinopses.start(); Covers.start()
                         }
                     }
                 }

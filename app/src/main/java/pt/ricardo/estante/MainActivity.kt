@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         Library.load(this)
         Covers.init(this)
         Categorias.init(this)
+        Sinopses.init(this)
         enableEdgeToEdge()
         setContent { EstanteTheme { App() } }
     }
@@ -125,6 +126,7 @@ fun App() {
         Net.setKey(prefs.booksKey)
         CoverPhotos.uploadPending(ctx)   // capas tiradas sem internet ou antes de ligar o Drive
         Categorias.start()   // livros em Outros, em segundo plano
+        Sinopses.start()     // sinopses que faltam
         Covers.start()       // capas que faltam, em segundo plano (as duas partilham o ritmo dos pedidos)
     }
 

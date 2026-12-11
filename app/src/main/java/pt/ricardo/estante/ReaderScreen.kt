@@ -197,7 +197,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
         val colCss = if (viewW > 100) "${viewW - 48}px" else "calc(100vw - 48px)"
         val imgCss = if (viewH > 100) "${viewH - 90}px" else "calc(100vh - 90px)"
         val pages = if (!paged) "" else
-            "html{height:100% !important;overflow:hidden !important}" +
+            "html{height:100% !important;overflow:hidden !important;overscroll-behavior:none;touch-action:pinch-zoom}" +
             "body{height:$hCss !important;width:$wCss !important;min-height:0 !important;max-width:none !important;margin:0 !important;padding:30px 24px 44px !important;" +
             "box-sizing:border-box !important;column-width:$colCss !important;column-gap:48px !important;column-fill:auto !important;overflow:visible !important;float:none !important;position:static !important}" +
             "img,svg{max-height:$imgCss !important;object-fit:contain;break-inside:avoid}" +
@@ -215,8 +215,21 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
           var s=document.getElementById('estante-css');
           if(!s){s=document.createElement('style');s.id='estante-css';(document.head||document.documentElement).appendChild(s);}
           s.textContent='${css()}';
+          if(window.__estFix)__estFix();
           if(!window.__estFind){
-            window.__estPages=function(){return Math.max(1,Math.ceil((document.documentElement.scrollWidth-2)/__estWd()));};
+            window.__estMax=function(){var se=document.scrollingElement||document.documentElement;return Math.max(0,se.scrollWidth-__estWd());};
+            window.__estPages=function(){return Math.max(1,Math.round(__estMax()/__estWd())+1);};
+            // As colunas acabam 24px antes do fim da última página, e o deslize não chegava lá.
+            // Um marcador invisível no fim da última página dá o comprimento certo.
+            window.__estFix=function(){
+              var m=document.getElementById('est-end');
+              if(!window.__estPaged){ if(m)m.remove(); return; }
+              if(!m){m=document.createElement('div');m.id='est-end';m.style.cssText='position:absolute;top:0;left:0;width:1px;height:1px;pointer-events:none';document.documentElement.appendChild(m);}
+              m.style.left='0px';
+              var se=document.scrollingElement||document.documentElement, W=__estWd();
+              var k=Math.max(1,Math.ceil((se.scrollWidth-2)/W));
+              m.style.left=(k*W-1)+'px';
+            };
             window.__estCur=function(){return Math.round(scrollX/__estWd());};
             window.__estReport=function(){
               if(window.__estPaged){var n=__estPages(),p=Math.min(__estCur(),n-1);window.__estF=n>1?p/(n-1):1;Est.pos(window.__estF,p>=n-1);}
@@ -224,12 +237,13 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             };
             window.__estGo=function(p,smooth){
               var n=__estPages(); p=Math.max(0,Math.min(n-1,p));
-              window.scrollTo({left:p*__estWd(),top:0,behavior:(smooth&&Math.abs(p-__estCur())<=1)?'smooth':'auto'});
+              window.scrollTo({left:p*__estWd(),top:0,behavior:'auto'});
               var n2=n; window.__estF=n2>1?p/(n2-1):1; Est.pos(window.__estF,p>=n2-1);
             };
             window.__estPage=function(d){
+              window.__estMoved=true;
               var n=__estPages(),p=__estCur();
-              if(d>0){ if(p>=n-1)Est.next(); else __estGo(p+1,true); }
+              if(d>0){ if(p>=n-1||scrollX>=__estMax()-4)Est.next(); else __estGo(p+1,true); }
               else { if(p<=0)Est.prev(); else __estGo(p-1,true); }
             };
             window.__estBlocks=function(){
@@ -290,7 +304,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
               e.classList.add('est-now'); setTimeout(function(){e.classList.remove('est-now');},4000);
               return true;
             };
-            window.__estRelayout=function(){ if(window.__estPaged&&window.__estF!=null)__estGo(Math.round(window.__estF*(__estPages()-1)),false); };
+            window.__estRelayout=function(){ __estFix(); if(window.__estPaged&&window.__estF!=null)__estGo(Math.round(window.__estF*(__estPages()-1)),false); };
           }
           if(!window.__est){
             window.__est=1;
@@ -298,7 +312,14 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             document.addEventListener('selectionchange',function(){ if(st)clearTimeout(st); st=setTimeout(function(){
               var x=getSelection().toString().replace(/\s+/g,' ').trim();
               Est.sel(x.substring(0,3000), x?__estSelAt():0); },300);});
-            window.addEventListener('scroll',function(){ if(t)return; t=setTimeout(function(){t=null; __estReport();},250);});
+            window.addEventListener('scroll',function(){ if(t)return; t=setTimeout(function(){t=null;
+              // Nas páginas, se alguma coisa deixou o texto a meio de duas páginas, encaixa na mais próxima
+              if(window.__estPaged){var W=__estWd(),r=scrollX%W; if(r>2&&r<W-2){__estGo(Math.round(scrollX/W),false);return;}}
+              __estReport();},200);});
+            // Nas páginas, a WebView não pode arrastar o texto sozinha: quem vira é o gesto
+            document.addEventListener('touchmove',function(e){
+              if(window.__estPaged&&!getSelection().toString()&&e.cancelable)e.preventDefault();
+            },{passive:false});
             document.addEventListener('touchstart',function(e){var c=e.touches[0];sx=c.clientX;sy=c.clientY;hadSel=!!getSelection().toString();},{passive:true});
             document.addEventListener('touchend',function(e){
               if(!window.__estPaged||hadSel||getSelection().toString())return;
@@ -309,9 +330,11 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
               if(e.target.closest&&e.target.closest('a'))return;
               var x=e.clientX/innerWidth; Est.tap(x<0.28?-1:(x>0.72?1:0)); });
             window.addEventListener('resize',function(){setTimeout(__estRelayout,120);});
+            window.addEventListener('load',function(){ __estRelayout(); });
           }
+          __estFix();
           ${if (restore != null) """
-            if(P){ __estGo(Math.round($restore*(__estPages()-1)),false); setTimeout(function(){__estGo(Math.round($restore*(__estPages()-1)),false);},200); }
+            if(P){ __estGo(Math.round($restore*(__estPages()-1)),false); window.__estMoved=false; setTimeout(function(){ if(!window.__estMoved){ __estFix(); __estGo(Math.round($restore*(__estPages()-1)),false);} },250); }
             else { var m=document.documentElement.scrollHeight-innerHeight; window.scrollTo(0, m*$restore); }
           """ else ""}
           if(${if (restore == null) "true" else "false"}){

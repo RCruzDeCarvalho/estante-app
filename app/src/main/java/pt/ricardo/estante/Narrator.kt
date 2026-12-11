@@ -57,19 +57,28 @@ object SpeechText {
         return out
     }
 
-    /** Adivinha a língua pelas palavras mais comuns. */
-    fun language(text: String): Locale {
-        val words = Regex("\\p{L}+").findAll(text.lowercase().take(20000)).map { it.value }.toList()
-        fun score(vararg ws: String) = words.count { it in ws }
-        val scores = mapOf(
-            Locale("pt", "PT") to score("não", "que", "de", "uma", "com", "para", "os", "as", "ele", "ela", "mas", "também", "muito", "então", "ao"),
-            Locale.ENGLISH to score("the", "and", "of", "to", "is", "was", "that", "with", "for", "his", "her", "it", "you", "not"),
-            Locale("es", "ES") to score("el", "los", "las", "que", "una", "con", "para", "pero", "muy", "también", "y", "del", "su", "por"),
-            Locale.FRENCH to score("le", "les", "des", "une", "est", "et", "dans", "pour", "pas", "qui", "avec", "il", "elle"),
-            Locale.ITALIAN to score("il", "gli", "una", "che", "non", "per", "con", "della", "sono", "anche", "ma", "è")
-        )
-        return scores.maxByOrNull { it.value }?.takeIf { it.value > 5 }?.key ?: Locale("pt", "PT")
+    val languages = listOf(Locale("pt", "PT"), Locale.UK, Locale("es", "ES"), Locale.FRENCH, Locale.ITALIAN)
+
+    private val markers = mapOf(
+        "pt" to setOf("não", "que", "uma", "com", "para", "os", "ele", "ela", "mas", "também", "muito", "então", "ao", "do", "da", "dos", "das", "no", "na", "em", "é", "foi", "estava", "seu", "sua", "como", "isso", "quando"),
+        "en" to setOf("the", "and", "of", "to", "is", "was", "that", "with", "for", "his", "her", "it", "you", "not", "he", "she", "had", "have", "be", "were", "this", "they", "i", "my", "at", "on", "but", "from", "what", "would"),
+        "es" to setOf("el", "los", "las", "una", "con", "para", "pero", "muy", "también", "y", "del", "su", "por", "es", "estaba", "fue", "lo", "como", "cuando", "pues"),
+        "fr" to setOf("le", "les", "des", "une", "est", "et", "dans", "pour", "pas", "qui", "avec", "il", "elle", "je", "était", "sur", "au", "du", "ce", "mais"),
+        "it" to setOf("il", "gli", "una", "che", "non", "per", "con", "della", "sono", "anche", "ma", "è", "era", "nel", "alla", "questo", "come", "lo", "si", "ho")
+    )
+
+    /** Adivinha a língua pelas palavras mais comuns. null = texto curto ou ambíguo de mais. */
+    fun guess(text: String): Locale? {
+        val words = Regex("\\p{L}+").findAll(text.lowercase().take(40000)).map { it.value }.toList()
+        val scores = markers.mapValues { (_, set) -> words.count { it in set } }
+        val sorted = scores.entries.sortedByDescending { it.value }
+        val best = sorted.firstOrNull() ?: return null
+        val second = sorted.getOrNull(1)?.value ?: 0
+        if (best.value < 4 || best.value < second * 1.3) return null
+        return languages.first { it.language == best.key }
     }
+
+    fun language(text: String): Locale = guess(text) ?: Locale("pt", "PT")
 }
 
 /**
@@ -97,6 +106,10 @@ object Narrator {
     private var reader = "ricardo"
     private var pending: (() -> Unit)? = null
     private var locale: Locale? = null
+    private var bookId = ""
+
+    /** Língua em uso, para o botão no leitor. */
+    val lang = MutableStateFlow<Locale?>(null)
 
     val rates = listOf(0.8f, 1.0f, 1.2f, 1.5f, 1.8f)
 
@@ -129,28 +142,58 @@ object Narrator {
         reader = readerId
         chapters = chs
         dir = Shelf.prepared(c, f)
+        bookId = b.id
         locale = null
         engine(c) {
             loadChapter(chapter)
             val start = (frac * (paras.size - 1)).toInt().coerceIn(0, (paras.size - 1).coerceAtLeast(0))
             state.value = State(b.id, f.id, b.title, chapter, start, paras.size, true, prefs.ttsRate)
-            setLanguage(paras.take(40).joinToString(" "))
+            val chosen = prefs.ttsLang(b.id)
+            useLanguage(if (chosen.isNotBlank()) Locale.forLanguageTag(chosen) else bookLanguage())
             speakFrom(start)
             ReadAloudService.start(c)
         }
     }
 
-    private fun setLanguage(sample: String) {
-        val t = tts ?: return
-        if (locale == null) {
-            val l = SpeechText.language(sample)
-            locale = l
-            val r = t.setLanguage(l)
-            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-                message.value = "Não há voz instalada para ${l.getDisplayLanguage(Locale("pt"))}. A usar a voz predefinida."
-                t.setLanguage(Locale.getDefault())
-            }
+    /** A língua do livro todo: junta texto de vários capítulos (o primeiro é muitas vezes só a capa). */
+    private fun bookLanguage(): Locale {
+        val d = dir ?: return Locale("pt", "PT")
+        val sb = StringBuilder()
+        val picks = if (chapters.size <= 8) chapters else (0 until 8).map { chapters[it * chapters.size / 8] }
+        for (ch in picks) {
+            val ps = runCatching { SpeechText.paragraphs(File(d, ch.path).readText()) }.getOrDefault(emptyList())
+            sb.append(ps.joinToString(" ").take(6000)).append(' ')
         }
+        return SpeechText.language(sb.toString())
+    }
+
+    /** Escolhe a voz: primeiro uma instalada no telemóvel para essa língua e país, depois qualquer uma da língua. */
+    private fun useLanguage(l: Locale) {
+        val t = tts ?: return
+        locale = l; lang.value = l
+        val voices = runCatching { t.voices }.getOrNull().orEmpty().filter { it.locale.language == l.language }
+        val v = voices.sortedWith(compareBy(
+            { it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true },
+            { it.isNetworkConnectionRequired },
+            { it.locale.country != l.country },
+            { -it.quality }
+        )).firstOrNull()
+        if (v != null && t.setVoice(v) == TextToSpeech.SUCCESS) return
+        val r = t.setLanguage(l)
+        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+            message.value = "Não há voz instalada para ${l.getDisplayLanguage(Locale("pt"))}. Instala-a em Definições, Voz de síntese."
+        }
+    }
+
+    /** O botão da língua no leitor: passa à seguinte e lembra-se dela para este livro. */
+    fun nextLanguage(c: Context) {
+        val cur = locale ?: Locale("pt", "PT")
+        val ls = SpeechText.languages
+        val n = ls[(ls.indexOfFirst { it.language == cur.language } + 1) % ls.size]
+        Prefs(c).setTtsLang(bookId, n.toLanguageTag())
+        useLanguage(n)
+        val s = state.value ?: return
+        if (s.playing) speakFrom(s.para)
     }
 
     private fun loadChapter(i: Int) {

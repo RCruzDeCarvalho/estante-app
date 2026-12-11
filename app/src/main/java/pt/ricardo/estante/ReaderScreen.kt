@@ -322,6 +322,10 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                                 val rs = Narrator.rates
                                 Narrator.setRate(ctx, rs[(rs.indexOf(n.rate).coerceAtLeast(0) + 1) % rs.size])
                             }) { Text("${"%.1f".format(n.rate).replace('.', ',')}×") }
+                            val lg by Narrator.lang.collectAsState()
+                            TextButton(onClick = { Narrator.nextLanguage(ctx) }) {
+                                Text((lg?.language ?: "pt").uppercase())
+                            }
                             Spacer(Modifier.weight(1f))
                             TextButton(onClick = { Narrator.stop() }) { Text("Parar") }
                         }

@@ -287,6 +287,10 @@ class Prefs(c: Context) {
             p.edit().putString("script_key", k).apply(); k
         }
 
+    /** Língua da voz escolhida à mão para um livro ("" = automática). */
+    fun ttsLang(bookId: String) = p.getString("tts_lang_$bookId", "")!!
+    fun setTtsLang(bookId: String, tag: String) { p.edit().putString("tts_lang_$bookId", tag).apply() }
+
     /** Chave própria da API do Google Books (opcional). */
     var booksKey: String
         get() = p.getString("books_key", "")!!

@@ -2,6 +2,22 @@
 
 package pt.ricardo.estante
 
+import androidx.compose.ui.graphics.graphicsLayer
+
+import androidx.compose.ui.input.pointer.positionChanged
+
+import androidx.compose.ui.input.pointer.pointerInput
+
+import androidx.compose.foundation.gestures.calculatePan
+
+import androidx.compose.foundation.gestures.calculateZoom
+
+import androidx.compose.foundation.gestures.awaitFirstDown
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+
+import androidx.compose.foundation.gestures.detectTapGestures
+
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
@@ -120,7 +136,11 @@ fun ReaderScreen(bookId: String, file: EFile, onClose: () -> Unit) {
         val s = b.state(r.me).status
         if (s != St.READING && s != St.READ) Library.updateState(bookId, r.me) { it.copy(status = St.READING, started = it.started.ifBlank { today() }) }
     }
-    if (file.ext == "pdf") PdfReader(b, file, onClose) else WebReader(b, file, onClose)
+    when {
+        file.ext == "pdf" -> PdfReader(b, file, onClose)
+        file.ext in Ebooks.comics -> ComicReader(b, file, onClose)
+        else -> WebReader(b, file, onClose)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -801,3 +821,112 @@ private fun PdfReader(b: Book, file: EFile, onClose: () -> Unit) {
 }
 
 private inline fun <T> PdfRenderer.Page.use(block: (PdfRenderer.Page) -> T): T = try { block(this) } finally { close() }
+
+
+/**
+ * Banda desenhada: uma página de cada vez, a deslizar para o lado.
+ * Dois toques ou dois dedos para ampliar; com a página ampliada, arrasta-se para ver os cantos.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ComicReader(b: Book, file: EFile, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val r = LocalReaders.current
+    val pages by produceState<Result<List<File>>?>(null, file.id) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = Shelf.prepared(ctx, file)
+                Ebooks.prepare(Shelf.file(ctx, file), file.ext, dir).map { File(dir, it.path) }
+            }
+        }
+    }
+    val list = pages?.getOrNull()
+    var bars by remember { mutableStateOf(true) }
+    val start = b.state(r.me).epos.removePrefix("p:").toIntOrNull() ?: 0
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = start) { list?.size ?: 0 }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(list) {
+        if (list == null) return@LaunchedEffect
+        snapshotFlow { pager.currentPage }.debounce(800).collect { p ->
+            val pct = ((p + 1) * 100 / list.size.coerceAtLeast(1)).coerceIn(0, 100)
+            Library.updateState(b.id, r.me) { s -> s.copy(epos = "p:$p", pct = pct, page = p + 1) }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color(0xFF111111))) {
+        when {
+            pages == null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+                Text("A preparar as páginas…", color = Color.White, modifier = Modifier.padding(top = 12.dp))
+            }
+            list == null -> Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Não consegui abrir esta banda desenhada", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text(pages?.exceptionOrNull()?.message ?: "", style = MaterialTheme.typography.bodyMedium, color = Color.LightGray,
+                    modifier = Modifier.padding(top = 8.dp))
+                TextButton(onClick = onClose) { Text("Voltar") }
+            }
+            else -> androidx.compose.foundation.pager.HorizontalPager(
+                state = pager, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize()
+            ) { i ->
+                var scale by remember { mutableFloatStateOf(1f) }
+                var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                val zoomed = scale > 1.02f
+                Box(
+                    Modifier.fillMaxSize()
+                        .pointerInput(i) {
+                            detectTapGestures(
+                                onDoubleTap = { if (zoomed) { scale = 1f; offset = androidx.compose.ui.geometry.Offset.Zero } else scale = 2.5f },
+                                onTap = { pos ->
+                                    val x = pos.x / size.width
+                                    when {
+                                        zoomed -> bars = !bars
+                                        x < 0.25f -> scope.launch { pager.animateScrollToPage((i - 1).coerceAtLeast(0)) }
+                                        x > 0.75f -> scope.launch { pager.animateScrollToPage((i + 1).coerceAtMost(list.size - 1)) }
+                                        else -> bars = !bars
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(i) {
+                            // Dois dedos amplia sempre; um dedo só arrasta a imagem quando já está ampliada
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val ev = awaitPointerEvent()
+                                    val zoom = ev.calculateZoom(); val pan = ev.calculatePan()
+                                    if (ev.changes.size > 1 || scale > 1.02f) {
+                                        val ns = (scale * zoom).coerceIn(1f, 5f)
+                                        scale = ns
+                                        offset = if (ns <= 1.02f) androidx.compose.ui.geometry.Offset.Zero else {
+                                            val maxX = size.width * (ns - 1) / 2; val maxY = size.height * (ns - 1) / 2
+                                            androidx.compose.ui.geometry.Offset((offset.x + pan.x).coerceIn(-maxX, maxX), (offset.y + pan.y).coerceIn(-maxY, maxY))
+                                        }
+                                        ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                } while (ev.changes.any { it.pressed })
+                            }
+                        }
+                ) {
+                    coil.compose.AsyncImage(
+                        model = list[i], contentDescription = "Página ${i + 1}", contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
+                        }
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(bars, enter = fadeIn(tween(160)), exit = fadeOut(tween(120)), modifier = Modifier.align(Alignment.TopCenter)) {
+            Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Fechar") }
+                    Column(Modifier.weight(1f)) {
+                        Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (list != null) Text("Página ${pager.currentPage + 1} de ${list.size}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}

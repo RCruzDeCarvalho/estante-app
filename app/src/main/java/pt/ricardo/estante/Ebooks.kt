@@ -16,7 +16,8 @@ data class Chapter(val title: String, val path: String, val size: Long)
  * Só se escreve dentro dessa pasta. O ficheiro original não é alterado.
  */
 object Ebooks {
-    val readable = setOf("epub", "mobi", "azw", "azw3", "prc", "pdf", "txt", "html", "htm")
+    val readable = setOf("epub", "mobi", "azw", "azw3", "prc", "pdf", "txt", "html", "htm", "cbr", "cbz")
+    val comics = setOf("cbr", "cbz")
 
     fun index(dir: File) = File(dir, "_estante.tsv")
 
@@ -55,6 +56,7 @@ object Ebooks {
                     text.split(Regex("\\n\\s*\\n")).joinToString("") { "<p>" + esc(it.trim()) + "</p>" } + "</body></html>")
                 listOf(Chapter("Texto", f.name, f.length()))
             }
+            "cbr", "cbz" -> Comics.extract(src, dir)
             "html", "htm" -> { src.copyTo(File(dir, "livro.html"), true); listOf(Chapter("Livro", "livro.html", src.length())) }
             else -> emptyList()
         }

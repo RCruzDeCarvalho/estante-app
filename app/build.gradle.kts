@@ -12,8 +12,8 @@ android {
         applicationId = "pt.ricardo.estante"
         minSdk = 26
         targetSdk = 34
-        versionCode = 38
-        versionName = "3.8"
+        versionCode = 39
+        versionName = "3.9"
     }
 
     // Chave fixa para que cada nova versão instale por cima da anterior
@@ -62,5 +62,7 @@ dependencies {
         exclude(group = "org.bouncycastle")   // só serve para PDFs encriptados, e pesa muito
     }
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    // Banda desenhada em CBR (RAR)
+    implementation("com.github.junrar:junrar:7.5.5")
     testImplementation("junit:junit:4.13.2")
 }

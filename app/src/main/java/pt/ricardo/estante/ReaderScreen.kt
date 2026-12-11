@@ -243,8 +243,9 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             window.__estPage=function(d){
               window.__estMoved=true;
               var n=__estPages(),p=__estCur();
-              if(d>0){ if(p>=n-1||scrollX>=__estMax()-4)Est.next(); else __estGo(p+1,true); }
-              else { if(p<=0)Est.prev(); else __estGo(p-1,true); }
+              var before=scrollX;
+              if(d>0){ if(p>=n-1||scrollX>=__estMax()-4){Est.next();return;} __estGo(p+1,true); if(Math.abs(scrollX-before)<2)Est.next(); }
+              else { if(p<=0||scrollX<=2){Est.prev();return;} __estGo(p-1,true); if(Math.abs(scrollX-before)<2)Est.prev(); }
             };
             window.__estBlocks=function(){
               var all=document.body.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,td,pre');
@@ -326,6 +327,8 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             document.addEventListener('touchstart',function(){hadSel=!!getSelection().toString();},{passive:true});
             document.addEventListener('click',function(e){ if(hadSel)return;
               if(e.target.closest&&e.target.closest('a'))return;
+              // Nas páginas, as bordas já foram tratadas pela app: aqui só chega o toque no meio
+              if(window.__estPaged){Est.tap(0);return;}
               var x=e.clientX/innerWidth; Est.tap(x<0.28?-1:(x>0.72?1:0)); });
             window.addEventListener('resize',function(){setTimeout(__estRelayout,120);});
             window.addEventListener('load',function(){ __estRelayout(); });
@@ -456,15 +459,28 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                                     swiping
                                 }
                                 android.view.MotionEvent.ACTION_UP -> {
+                                    val dx = e.x - downX; val dy = e.y - downY
                                     if (swiping) {
                                         swiping = false
-                                        val dx = e.x - downX
                                         if (kotlin.math.abs(dx) > 40 * density) {
                                             userMoved = true; bars = false
                                             (v as WebView).evaluateJavascript("__estPage(${if (dx < 0) 1 else -1})", null)
                                         }
                                         true
-                                    } else false
+                                    } else {
+                                        // Toque rápido nas bordas: vira a página aqui mesmo (não se confia nas contas da página)
+                                        val tap = e.eventTime - downAt < 350 && kotlin.math.abs(dx) < slop && kotlin.math.abs(dy) < slop
+                                        val zone = e.x / v.width.coerceAtLeast(1)
+                                        if (tap && (zone < 0.28f || zone > 0.72f)) {
+                                            val cancel = android.view.MotionEvent.obtain(e).apply { action = android.view.MotionEvent.ACTION_CANCEL }
+                                            (v as WebView).onTouchEvent(cancel); cancel.recycle()
+                                            userMoved = true; bars = false
+                                            v.evaluateJavascript(
+                                                "(function(){ if(getSelection().toString()){getSelection().removeAllRanges();return;} __estPage(${if (zone > 0.72f) 1 else -1}); })()", null
+                                            )
+                                            true
+                                        } else false
+                                    }
                                 }
                                 android.view.MotionEvent.ACTION_CANCEL -> { val was = swiping; swiping = false; was }
                                 else -> swiping

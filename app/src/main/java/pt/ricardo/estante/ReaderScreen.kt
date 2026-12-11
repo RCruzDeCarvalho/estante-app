@@ -304,7 +304,13 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
               e.classList.add('est-now'); setTimeout(function(){e.classList.remove('est-now');},4000);
               return true;
             };
-            window.__estRelayout=function(){ __estFix(); if(window.__estPaged&&window.__estF!=null)__estGo(Math.round(window.__estF*(__estPages()-1)),false); };
+            window.__estRelayout=function(){
+              if(!window.__estPaged){__estFix();return;}
+              var n0=__estPages(), p0=__estCur(); __estFix(); var n=__estPages();
+              // Se o número de páginas não mudou, fica-se na mesma página (nunca andar para trás sozinho)
+              if(n===n0)__estGo(p0,false);
+              else if(window.__estF!=null)__estGo(Math.round(window.__estF*(n-1)),false);
+            };
           }
           if(!window.__est){
             window.__est=1;
@@ -316,17 +322,9 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
               // Nas páginas, se alguma coisa deixou o texto a meio de duas páginas, encaixa na mais próxima
               if(window.__estPaged){var W=__estWd(),r=scrollX%W; if(r>2&&r<W-2){__estGo(Math.round(scrollX/W),false);return;}}
               __estReport();},200);});
-            // Nas páginas, a WebView não pode arrastar o texto sozinha: quem vira é o gesto
-            document.addEventListener('touchmove',function(e){
-              if(window.__estPaged&&!getSelection().toString()&&e.cancelable)e.preventDefault();
-            },{passive:false});
-            document.addEventListener('touchstart',function(e){var c=e.touches[0];sx=c.clientX;sy=c.clientY;hadSel=!!getSelection().toString();},{passive:true});
-            document.addEventListener('touchend',function(e){
-              if(!window.__estPaged||hadSel||getSelection().toString())return;
-              var c=e.changedTouches[0],dx=c.clientX-sx,dy=c.clientY-sy;
-              if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)*1.3){swiped=Date.now();Est.swipe();__estPage(dx<0?1:-1);}
-            },{passive:true});
-            document.addEventListener('click',function(e){ if(Date.now()-swiped<500||hadSel)return;
+            // O deslizar para os lados é tratado pela app (fora da página), para não lutar com a WebView
+            document.addEventListener('touchstart',function(){hadSel=!!getSelection().toString();},{passive:true});
+            document.addEventListener('click',function(e){ if(hadSel)return;
               if(e.target.closest&&e.target.closest('a'))return;
               var x=e.clientX/innerWidth; Est.tap(x<0.28?-1:(x>0.72?1:0)); });
             window.addEventListener('resize',function(){setTimeout(__estRelayout,120);});
@@ -435,6 +433,43 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                         isVerticalScrollBarEnabled = false
                         isHorizontalScrollBarEnabled = false
                         overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                        // Páginas: o gesto de lado é apanhado aqui. A WebView recebe só toques e toques longos
+                        // (para seleccionar texto), e nunca arrasta o texto para o meio de duas páginas.
+                        val density = c.resources.displayMetrics.density
+                        val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop
+                        var downX = 0f; var downY = 0f; var swiping = false; var downAt = 0L
+                        setOnTouchListener { v, e ->
+                            if (!paged) return@setOnTouchListener false
+                            when (e.actionMasked) {
+                                android.view.MotionEvent.ACTION_DOWN -> {
+                                    downX = e.x; downY = e.y; swiping = false; downAt = e.eventTime; false
+                                }
+                                android.view.MotionEvent.ACTION_MOVE -> {
+                                    val dx = e.x - downX; val dy = e.y - downY
+                                    if (!swiping && kotlin.math.abs(dx) > slop * 1.5f && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f &&
+                                        e.eventTime - downAt < 450   // depois disto é um toque longo, para seleccionar
+                                    ) {
+                                        swiping = true
+                                        val cancel = android.view.MotionEvent.obtain(e).apply { action = android.view.MotionEvent.ACTION_CANCEL }
+                                        (v as WebView).onTouchEvent(cancel); cancel.recycle()
+                                    }
+                                    swiping
+                                }
+                                android.view.MotionEvent.ACTION_UP -> {
+                                    if (swiping) {
+                                        swiping = false
+                                        val dx = e.x - downX
+                                        if (kotlin.math.abs(dx) > 40 * density) {
+                                            userMoved = true; bars = false
+                                            (v as WebView).evaluateJavascript("__estPage(${if (dx < 0) 1 else -1})", null)
+                                        }
+                                        true
+                                    } else false
+                                }
+                                android.view.MotionEvent.ACTION_CANCEL -> { val was = swiping; swiping = false; was }
+                                else -> swiping
+                            }
+                        }
                         addOnLayoutChangeListener { v, l, t, rr, bb, _, _, _, _ ->
                             val d = v.resources.displayMetrics.density
                             val nw = ((rr - l) / d).toInt(); val nh = ((bb - t) / d).toInt()

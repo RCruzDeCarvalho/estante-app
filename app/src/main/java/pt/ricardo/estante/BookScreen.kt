@@ -206,7 +206,7 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                         SegmentedButton(
                             selected = s.status == st, onClick = { setStatus(if (s.status == st) "" else st) },
                             shape = SegmentedButtonDefaults.itemShape(i, statuses.size),
-                            icon = {}, label = { Text(St.label(st), maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                            icon = {}, label = { Text(if (st == St.DROPPED) "Desisti" else St.label(st), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
                         )
                     }
                 }

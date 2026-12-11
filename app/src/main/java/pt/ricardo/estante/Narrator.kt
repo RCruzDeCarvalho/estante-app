@@ -137,7 +137,13 @@ object Narrator {
         }
     }
 
-    fun start(c: Context, b: Book, f: EFile, chs: List<Chapter>, chapter: Int, frac: Float, readerId: String) {
+    /** O texto do parágrafo que está a ser lido, para o leitor o encontrar no ecrã. */
+    fun currentText(): String? = state.value?.let { paras.getOrNull(it.para) }
+
+    private fun norm(t: String) = t.replace("\u00AD", "").replace(Regex("\\s+"), " ").trim()
+
+    /** startText: o início do primeiro parágrafo visível no ecrã; se vier, começa-se aí. */
+    fun start(c: Context, b: Book, f: EFile, chs: List<Chapter>, chapter: Int, frac: Float, readerId: String, startText: String? = null) {
         val prefs = Prefs(c)
         reader = readerId
         chapters = chs
@@ -146,7 +152,11 @@ object Narrator {
         locale = null
         engine(c) {
             loadChapter(chapter)
-            val start = (frac * (paras.size - 1)).toInt().coerceIn(0, (paras.size - 1).coerceAtLeast(0))
+            val guess = (frac * (paras.size - 1)).toInt().coerceIn(0, (paras.size - 1).coerceAtLeast(0))
+            val key = startText?.let { norm(it).take(50) }?.takeIf { it.length >= 3 }
+            val start = key?.let { k ->
+                paras.indices.filter { norm(paras[it]).contains(k) }.minByOrNull { kotlin.math.abs(it - guess) }
+            } ?: guess
             state.value = State(b.id, f.id, b.title, chapter, start, paras.size, true, prefs.ttsRate)
             val chosen = prefs.ttsLang(b.id)
             useLanguage(if (chosen.isNotBlank()) Locale.forLanguageTag(chosen) else bookLanguage())

@@ -167,7 +167,8 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             "body *{background-color:transparent !important;color:inherit !important;max-width:100%}" +
             "p{line-height:1.6 !important;margin:0 0 .8em !important}" +
             "img,svg{max-width:100% !important;height:auto !important}" +
-            "a{color:${hex(t.link)} !important}").replace("'", "\\'")
+            "a{color:${hex(t.link)} !important}" +
+            "body .est-now{background-color:${hex(t.link)}1F !important;box-shadow:0 0 0 6px ${hex(t.link)}1F;border-radius:4px;transition:background-color .3s}").replace("'", "\\'")
     }
 
     fun styleJs(restore: Float?) = """
@@ -175,6 +176,33 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
           var s=document.getElementById('estante-css');
           if(!s){s=document.createElement('style');s.id='estante-css';(document.head||document.documentElement).appendChild(s);}
           s.textContent='${css()}';
+          if(!window.__estFind){
+            window.__estBlocks=function(){
+              var all=document.body.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,td,pre');
+              var out=[];
+              for(var i=0;i<all.length;i++){var e=all[i];
+                if(e.querySelector('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,td,pre'))continue;
+                var t=(e.textContent||'').replace(/\u00AD/g,'').replace(/\s+/g,' ').trim();
+                if(t)out.push([e,t]);}
+              return out;};
+            window.__estLast=0;
+            window.__estFind=function(k){
+              var b=window.__estBlocks(); if(!b.length)return false;
+              var n=b.length, s=Math.min(window.__estLast,n-1);
+              for(var d=0;d<n;d++){var i=(s+d)%n; if(b[i][1].indexOf(k)>=0){
+                window.__estLast=i; var e=b[i][0];
+                var old=document.querySelector('.est-now'); if(old)old.classList.remove('est-now');
+                e.classList.add('est-now');
+                var r=e.getBoundingClientRect();
+                if(r.top<innerHeight*0.12||r.bottom>innerHeight*0.85)
+                  window.scrollTo({top:scrollY+r.top-innerHeight*0.25,behavior:'smooth'});
+                return true;}}
+              return false;};
+            window.__estFirst=function(){
+              var b=window.__estBlocks();
+              for(var i=0;i<b.length;i++){var r=b[i][0].getBoundingClientRect(); if(r.bottom>8)return b[i][1].substring(0,80);}
+              return '';};
+          }
           if(!window.__est){
             window.__est=1;
             var t=null;
@@ -192,15 +220,25 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
     // Leitura em voz alta
     val narr by Narrator.state.collectAsState()
     val speaking = narr?.let { it.bookId == b.id && it.fileId == file.id } == true
+    /** Começa a ler no primeiro parágrafo que está no ecrã (e não numa estimativa pela posição). */
+    fun startHere() {
+        val l = list ?: return
+        val w = web
+        if (w == null) { Narrator.start(ctx, b, file, l, chapter, frac, r.me); return }
+        w.evaluateJavascript("window.__estFirst?window.__estFirst():''") { res ->
+            val t = runCatching { org.json.JSONArray("[$res]").getString(0) }.getOrNull()
+            Narrator.start(ctx, b, file, l, chapter, frac, r.me, t)
+        }
+    }
     val notifPerm = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { list?.let { l -> Narrator.start(ctx, b, file, l, chapter, frac, r.me) } }
+    ) { startHere() }
     fun listen() {
-        val l = list ?: return
+        if (list == null) return
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        else Narrator.start(ctx, b, file, l, chapter, frac, r.me)
+        else startHere()
     }
     LaunchedEffect(Unit) { Narrator.message.collect { m -> if (m != null) { toast(m); Narrator.message.value = null } } }
 
@@ -221,12 +259,21 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
 
     // O texto acompanha a voz: muda de capítulo e desliza até ao parágrafo que está a ser lido
     LaunchedEffect(narr?.chapter, narr?.para, speaking, shown) {
-        val n = narr ?: return@LaunchedEffect
-        if (!speaking) return@LaunchedEffect
+        val n = narr
+        if (n == null || !speaking) {
+            web?.evaluateJavascript("(function(){var o=document.querySelector('.est-now'); if(o)o.classList.remove('est-now');})()", null)
+            return@LaunchedEffect
+        }
         if (n.chapter != chapter) load(n.chapter, n.frac)
-        else if (shown) web?.evaluateJavascript(
-            "window.scrollTo({top:(document.documentElement.scrollHeight-innerHeight)*${"%.4f".format(java.util.Locale.ROOT, n.frac)},behavior:'smooth'})", null
-        )
+        else if (shown) {
+            // Procura o parágrafo pelo texto; só se não o encontrar usa a posição aproximada
+            val k = Narrator.currentText()?.replace("\u00AD", "")?.replace(Regex("\\s+"), " ")?.trim()?.take(60).orEmpty()
+            val q = org.json.JSONObject.quote(k)
+            web?.evaluateJavascript(
+                "(function(){ if(window.__estFind && $q.length>2 && window.__estFind($q)) return;" +
+                    "window.scrollTo({top:(document.documentElement.scrollHeight-innerHeight)*${"%.4f".format(java.util.Locale.ROOT, n.frac)},behavior:'smooth'}); })()", null
+            )
+        }
     }
 
     Box(Modifier.fillMaxSize().background(theme.bg)) {

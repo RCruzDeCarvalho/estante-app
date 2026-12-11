@@ -44,5 +44,15 @@
             android:name=".ConvertService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- Para a câmara guardar a fotografia da capa num ficheiro da app -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fotos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

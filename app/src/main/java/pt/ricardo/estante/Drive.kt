@@ -241,6 +241,72 @@ function out(o) {
         JSONObject(body).getString("id")
     }
 
+    /**
+     * Pasta "Estante - capas" no Drive, criada pela própria app na primeira vez
+     * (a autorização drive.file só deixa a app mexer no que ela criou).
+     */
+    private fun coversFolder(prefs: Prefs, t: String): String {
+        prefs.coversFolder.takeIf { it.isNotBlank() }?.let { return it }
+        val q = URLEncoder.encode("name = 'Estante - capas' and mimeType = 'application/vnd.google-apps.folder' and trashed = false", "UTF-8")
+        val lc = (URL("https://www.googleapis.com/drive/v3/files?q=$q&fields=files(id)").openConnection() as HttpURLConnection).apply {
+            setRequestProperty("Authorization", "Bearer $t"); connectTimeout = 20_000; readTimeout = 30_000
+        }
+        if (lc.responseCode in 200..299) {
+            val a = JSONObject(lc.inputStream.bufferedReader().readText()).optJSONArray("files")
+            if (a != null && a.length() > 0) return a.getJSONObject(0).getString("id").also { prefs.coversFolder = it }
+        }
+        val c = (URL("https://www.googleapis.com/drive/v3/files?fields=id").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true
+            setRequestProperty("Authorization", "Bearer $t")
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connectTimeout = 20_000; readTimeout = 30_000
+        }
+        c.outputStream.use { it.write(JSONObject().put("name", "Estante - capas").put("mimeType", "application/vnd.google-apps.folder").toString().toByteArray()) }
+        if (c.responseCode >= 400) throw IllegalStateException("O Drive não deixou criar a pasta das capas (${c.responseCode})")
+        return JSONObject(c.inputStream.bufferedReader().readText()).getString("id").also { prefs.coversFolder = it }
+    }
+
+    /** Guarda uma capa (JPEG) como ficheiro NOVO na pasta das capas. Devolve o id. */
+    suspend fun uploadCover(prefs: Prefs, file: File, name: String): String = withContext(Dispatchers.IO) {
+        val t = token(prefs)
+        val folder = coversFolder(prefs, t)
+        val boundary = "estante" + System.currentTimeMillis()
+        val meta = JSONObject().put("name", name).put("mimeType", "image/jpeg")
+            .put("parents", org.json.JSONArray().put(folder)).toString()
+        val c = (URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"   // sempre um ficheiro novo
+            doOutput = true
+            connectTimeout = 20_000; readTimeout = 60_000
+            setRequestProperty("Authorization", "Bearer $t")
+            setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+        }
+        c.outputStream.use { o ->
+            o.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray())
+            file.inputStream().use { it.copyTo(o) }
+            o.write("\r\n--$boundary--\r\n".toByteArray())
+        }
+        val code = c.responseCode
+        if (code == 404) prefs.coversFolder = ""          // a pasta foi apagada: cria-se outra da próxima vez
+        if (code == 401) token = null
+        if (code >= 400) throw IllegalStateException("O Drive respondeu $code ao guardar a capa")
+        JSONObject(c.inputStream.bufferedReader().readText()).getString("id")
+    }
+
+    /** Descarrega uma capa guardada no Drive (só leitura). */
+    suspend fun downloadCover(prefs: Prefs, id: String, dest: File) = withContext(Dispatchers.IO) {
+        val t = token(prefs)
+        val c = (URL("https://www.googleapis.com/drive/v3/files/$id?alt=media").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000; readTimeout = 60_000
+            setRequestProperty("Authorization", "Bearer $t")
+        }
+        if (c.responseCode == 401) token = null
+        if (c.responseCode >= 400) throw IllegalStateException("O Drive respondeu ${c.responseCode}")
+        dest.parentFile?.mkdirs()
+        val part = File(dest.parentFile, dest.name + ".part")
+        c.inputStream.use { i -> part.outputStream().use { i.copyTo(it) } }
+        part.renameTo(dest)
+    }
+
     /** Descarrega um ficheiro (só leitura no Drive) para o destino, com progresso de 0 a 1. */
     suspend fun download(prefs: Prefs, f: EFile, dest: File, progress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         if (f.id.startsWith("local_")) throw IllegalStateException("Esta conversão só existe no telemóvel onde foi feita.")

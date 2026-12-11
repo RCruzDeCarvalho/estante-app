@@ -449,6 +449,23 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
     var isbn by remember { mutableStateOf(b.isbn13.ifBlank { b.isbn10 }) }
     var publisher by remember { mutableStateOf(b.publisher) }
     var cover by remember { mutableStateOf(b.cover) }
+    val ctx = LocalContext.current
+    val toast = LocalToast.current
+    val scope = rememberCoroutineScope()
+    var shotUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    fun useImage(u: android.net.Uri) {
+        scope.launch {
+            runCatching { CoverPhotos.save(ctx, u) }
+                .onSuccess { cover = it }
+                .onFailure { toast(it.message ?: "Não consegui usar a imagem") }
+        }
+    }
+    val camera = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.TakePicture()
+    ) { ok -> shotUri?.let { if (ok) useImage(it) } }
+    val gallery = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { u -> u?.let { useImage(it) } }
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text("Editar dados") },
@@ -464,7 +481,26 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
                 }
                 OutlinedTextField(isbn, { isbn = it }, label = { Text("ISBN") }, singleLine = true)
                 OutlinedTextField(publisher, { publisher = it }, label = { Text("Editora") }, singleLine = true)
-                OutlinedTextField(cover, { cover = it }, label = { Text("Endereço da capa (opcional)") }, singleLine = true)
+                Text("Capa", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Cover(b.copy(cover = cover), 56.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(onClick = {
+                            val f = CoverPhotos.cameraFile(ctx)
+                            val u = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".fotos", f)
+                            shotUri = u
+                            runCatching { camera.launch(u) }.onFailure { toast("Não encontrei a câmara") }
+                        }) { Text("Fotografar") }
+                        OutlinedButton(onClick = {
+                            gallery.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }) { Text("Escolher imagem") }
+                    }
+                }
+                if (CoverPhotos.isOurs(cover)) Text(
+                    "Fotografia tua. Uma cópia fica guardada no Drive, na pasta Estante - capas.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                ) else OutlinedTextField(cover.takeIf { it != "-" } ?: "", { cover = it }, label = { Text("Ou endereço da capa na internet") }, singleLine = true)
+                if (cover.isNotBlank() && cover != "-") TextButton(onClick = { cover = "" }) { Text("Tirar esta capa") }
             }
         },
         confirmButton = {
@@ -478,11 +514,12 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
                         category = re?.category ?: b.category,
                         tags = re?.let { (it.tags + b.tags).distinct().take(5) } ?: b.tags,
                         title = title.trim(), author = author.trim(), pages = pages.toIntOrNull() ?: 0,
-                        year = year.toIntOrNull() ?: 0, publisher = publisher.trim(), cover = cover.trim(),
+                        year = year.toIntOrNull() ?: 0, publisher = publisher.trim(), cover = cover.trim().ifBlank { if (b.cover == "-") "-" else "" },
                         isbn13 = if (clean.length == 13) clean else b.isbn13.takeIf { clean.isBlank() } ?: "",
                         isbn10 = if (clean.length == 10) clean else b.isbn10.takeIf { clean.isBlank() } ?: ""
                     )
                 )
+                if (cover.startsWith("local:")) CoverPhotos.uploadPending(ctx)
                 onDone()
             }) { Text("Guardar") }
         },

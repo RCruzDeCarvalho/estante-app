@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import kotlin.math.abs
 
 /**
@@ -82,9 +84,17 @@ fun Cover(b: Book, width: Dp, modifier: Modifier = Modifier) {
         }
         // Lombada: uma faixa mais escura do lado esquerdo
         Box(Modifier.width(3.dp).height(h).background(Color(0x33000000)))
-        val url = b.coverUrl()
-        if (url.isNotBlank()) {
-            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (CoverPhotos.isOurs(b.cover)) {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val tick by CoverPhotos.ready.collectAsState()
+            val f = remember(b.cover, tick) { CoverPhotos.file(ctx, b.cover)?.takeIf { it.exists() } }
+            if (f == null) LaunchedEffect(b.cover) { CoverPhotos.fetch(ctx, b.cover) }
+            else AsyncImage(model = f, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            val url = b.coverUrl()
+            if (url.isNotBlank()) {
+                AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
         }
     }
 }

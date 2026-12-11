@@ -88,6 +88,7 @@ data class Book(
     fun state(reader: String) = states[reader] ?: RState()
     val isbn get() = isbn13.ifBlank { isbn10 }
     fun coverUrl(): String = when {
+        cover.startsWith("drive:") || cover.startsWith("local:") -> ""   // capa nossa: ver CoverPhotos
         cover.isNotBlank() && cover != "-" -> cover
         isbn.isNotBlank() -> "https://covers.openlibrary.org/b/isbn/$isbn-M.jpg?default=false"
         else -> ""
@@ -286,6 +287,10 @@ class Prefs(c: Context) {
             val k = (1..28).map { chars[kotlin.random.Random.nextInt(chars.length)] }.joinToString("")
             p.edit().putString("script_key", k).apply(); k
         }
+
+    var coversFolder: String
+        get() = p.getString("covers_folder", "")!!
+        set(v) { p.edit().putString("covers_folder", v).apply() }
 
     /** Categorias criadas por nós, além das da app. */
     var customCategories: List<String>

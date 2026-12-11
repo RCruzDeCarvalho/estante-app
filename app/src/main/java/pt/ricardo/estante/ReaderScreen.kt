@@ -221,12 +221,21 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
             // Páginas por deslocação do texto (transform), e não por scroll: mexer no texto
             // (realces, sublinhados) fazia a WebView voltar ao início e a página saltava.
             window.__estX=function(){ return window.__estPaged?(window.__estP||0)*__estWd():0; };
+            // Conta as páginas com o texto no sítio original (o deslocamento muda a medida de forma
+            // diferente consoante a versão da WebView), e guarda a conta até o texto mudar.
             window.__estPages=function(){
               if(!window.__estPaged)return 1;
-              return Math.max(1,Math.round((document.body.scrollWidth+24+(window.__estP||0)*__estWd())/__estWd()));
+              if(window.__estN)return window.__estN;
+              var b=document.body, t=b.style.transform;
+              b.style.transform='none';
+              var sw=b.scrollWidth;
+              b.style.transform=t;
+              window.__estN=Math.max(1,Math.round((sw+24)/__estWd()));
+              return window.__estN;
             };
             window.__estMax=function(){ return (__estPages()-1)*__estWd(); };
             window.__estFix=function(){
+              window.__estN=0;
               var m=document.getElementById('est-end'); if(m)m.remove();
               if(!window.__estPaged){ document.body.style.transform=''; window.__estP=0; }
               if(scrollX!==0)window.scrollTo(0,scrollY);
@@ -330,6 +339,7 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                   try{ r.surroundContents(m); }catch(err){}
                 }
               });
+              window.__estN=0;
               var back=function(){ if(window.__estPaged){__estFix();__estGo(keepP,false);} else window.scrollTo(keepX,keepY); };
               back(); setTimeout(back,0); requestAnimationFrame(back);
             };

@@ -138,6 +138,12 @@ fun App() {
             }
             mp.edit().putInt("migracao", 37).apply()
         }
+        if (mp.getInt("migracao", 0) < 41) {
+            // A sincronização por um ficheiro escolhido no telemóvel perdia a autorização: passa a ir pelo Drive
+            val pr = Prefs(this)
+            if (pr.syncUri != null && pr.syncUri != Sync.DRIVE && pr.scriptUrl.startsWith("https://")) { pr.syncUri = Sync.DRIVE; pr.syncError = null }
+            mp.edit().putInt("migracao", 41).apply()
+        }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Classify.classifyMissing() }
         Net.setKey(prefs.booksKey)
         CoverPhotos.uploadPending(ctx)   // capas tiradas sem internet ou antes de ligar o Drive

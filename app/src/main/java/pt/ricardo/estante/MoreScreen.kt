@@ -94,9 +94,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             toast(if (ok) "Exportado. No Goodreads vai a My Books › Import and export." else "Não consegui escrever o ficheiro")
         }
     }
-    fun afterPick(uri: android.net.Uri?) {
-        if (uri == null) return
-        Sync.attach(ctx, uri)
+    fun syncNow() {
         busy = "A sincronizar…"
         scope.launch {
             val out = Sync.run(ctx)
@@ -107,6 +105,11 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
                 Sync.Out.NoFile -> "Nenhum ficheiro escolhido"
             })
         }
+    }
+    fun afterPick(uri: android.net.Uri?) {
+        if (uri == null) return
+        if (!Sync.attach(ctx, uri)) toast("O Android não deixou a app guardar a autorização deste ficheiro. É melhor usar o Google Drive.")
+        syncNow()
     }
     val createSync = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { afterPick(it) }
     val openSync = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { afterPick(it) }
@@ -144,9 +147,14 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             Column(Modifier.padding(16.dp)) {
                 key(refresh) {
                     val linked = prefs.syncUri != null
+                    val viaDrive = prefs.syncUri == Sync.DRIVE
+                    val scriptOk = prefs.scriptUrl.startsWith("https://")
                     Text(
-                        if (!linked) "Os dois telemóveis ficam iguais através de um ficheiro no Google Drive. Cria o ficheiro num telemóvel e, no outro, escolhe esse mesmo ficheiro."
-                        else "Ligado a um ficheiro. Sincroniza sozinho ao abrir e ao sair da app.",
+                        when {
+                            viaDrive -> "Sincroniza pelo teu Google Drive, no ficheiro Estante - sincronizacao.json, ao abrir e ao sair da app. No telemóvel de ${r.otherName} basta pôr o mesmo URL e a mesma chave do script."
+                            linked -> "Ligado a um ficheiro escolhido no telemóvel. Sincroniza sozinho ao abrir e ao sair da app."
+                            else -> "Os dois telemóveis ficam iguais através de um ficheiro no teu Google Drive, que também serve de cópia de segurança."
+                        },
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (linked) {
@@ -157,17 +165,22 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
                         )
                         prefs.syncError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
                     }
-                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (linked) Button(onClick = { afterPick(prefs.syncUri?.let { android.net.Uri.parse(it) }) }) { Text("Sincronizar agora") }
-                        else Button(onClick = { createSync.launch("estante.json") }) { Text("Criar ficheiro") }
-                        OutlinedButton(onClick = { openSync.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }) {
-                            Text(if (linked) "Mudar" else "Escolher existente")
+                    if (!viaDrive) {
+                        Button(enabled = scriptOk, onClick = { Sync.useDrive(ctx); refresh++; syncNow() }, modifier = Modifier.padding(top = 12.dp)) {
+                            Text("Usar o Google Drive (recomendado)")
+                        }
+                        if (!scriptOk) Text("Primeiro liga o Drive na secção Livros digitais, aqui em baixo.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (linked) Button(onClick = { syncNow() }) { Text("Sincronizar agora") }
+                        if (!viaDrive) OutlinedButton(onClick = { openSync.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }) {
+                            Text(if (linked) "Mudar de ficheiro" else "Escolher um ficheiro")
+                        }
+                        else TextButton(onClick = { openSync.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }) {
+                            Text("Usar outro ficheiro")
                         }
                     }
-                    if (!linked) Text(
-                        "Dica: depois de criar, partilha o ficheiro com ${r.otherName} no Drive (com permissão para editar) e ${if (r.otherName.endsWith("a")) "ela" else "ele"} pode fazer \"Adicionar atalho ao Meu disco\" para o encontrar mais facilmente.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp)
-                    )
                 }
             }
         }

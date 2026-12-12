@@ -292,6 +292,67 @@ function out(o) {
         JSONObject(c.inputStream.bufferedReader().readText()).getString("id")
     }
 
+    // ---------- Sincronização pelo Drive ----------
+    // Um ficheiro "Estante - sincronizacao.json" na raiz do Drive, criado pela app.
+    // Os dois telemóveis usam o mesmo script (a mesma conta), por isso vêem o mesmo ficheiro.
+    private const val SYNC_NAME = "Estante - sincronizacao.json"
+
+    private fun syncId(prefs: Prefs, t: String): String? {
+        prefs.syncDriveId.takeIf { it.isNotBlank() }?.let { return it }
+        val q = URLEncoder.encode("name = '$SYNC_NAME' and trashed = false", "UTF-8")
+        val c = (URL("https://www.googleapis.com/drive/v3/files?q=$q&fields=files(id)&orderBy=modifiedTime%20desc").openConnection() as HttpURLConnection).apply {
+            setRequestProperty("Authorization", "Bearer $t"); connectTimeout = 20_000; readTimeout = 30_000
+        }
+        if (c.responseCode == 401) { token = null; throw IllegalStateException("O Drive pediu nova autorização. Tenta outra vez.") }
+        if (c.responseCode !in 200..299) throw IllegalStateException("O Drive respondeu ${c.responseCode}")
+        val a = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("files")
+        return if (a != null && a.length() > 0) a.getJSONObject(0).getString("id").also { prefs.syncDriveId = it } else null
+    }
+
+    /** O conteúdo do ficheiro de sincronização, ou "" se ainda não existir. */
+    suspend fun syncRead(prefs: Prefs): String = withContext(Dispatchers.IO) {
+        val t = token(prefs)
+        val id = syncId(prefs, t) ?: return@withContext ""
+        val c = (URL("https://www.googleapis.com/drive/v3/files/$id?alt=media").openConnection() as HttpURLConnection).apply {
+            setRequestProperty("Authorization", "Bearer $t"); connectTimeout = 20_000; readTimeout = 60_000
+        }
+        if (c.responseCode == 404) { prefs.syncDriveId = ""; return@withContext "" }
+        if (c.responseCode == 401) token = null
+        if (c.responseCode !in 200..299) throw IllegalStateException("O Drive respondeu ${c.responseCode}")
+        c.inputStream.bufferedReader().readText()
+    }
+
+    /** Grava o ficheiro de sincronização (cria-o da primeira vez). Só mexe neste ficheiro. */
+    suspend fun syncWrite(prefs: Prefs, text: String) = withContext(Dispatchers.IO) {
+        val t = token(prefs)
+        val id = syncId(prefs, t)
+        val bytes = text.toByteArray()
+        val c = if (id != null) {
+            (URL("https://www.googleapis.com/upload/drive/v3/files/$id?uploadType=media").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; setRequestProperty("X-HTTP-Method-Override", "PATCH")
+                doOutput = true; connectTimeout = 20_000; readTimeout = 60_000
+                setRequestProperty("Authorization", "Bearer $t"); setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }.also { conn -> conn.outputStream.use { it.write(bytes) } }
+        } else {
+            val boundary = "estante" + System.currentTimeMillis()
+            val meta = JSONObject().put("name", SYNC_NAME).put("mimeType", "application/json").toString()
+            (URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 20_000; readTimeout = 60_000
+                setRequestProperty("Authorization", "Bearer $t"); setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+            }.also { conn ->
+                conn.outputStream.use { o ->
+                    o.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: application/json\r\n\r\n".toByteArray())
+                    o.write(bytes)
+                    o.write("\r\n--$boundary--\r\n".toByteArray())
+                }
+            }
+        }
+        if (c.responseCode == 401) token = null
+        if (c.responseCode == 404) prefs.syncDriveId = ""
+        if (c.responseCode !in 200..299) throw IllegalStateException("O Drive respondeu ${c.responseCode} ao gravar")
+        if (id == null) prefs.syncDriveId = JSONObject(c.inputStream.bufferedReader().readText()).getString("id")
+    }
+
     /** Descarrega uma capa guardada no Drive (só leitura). */
     suspend fun downloadCover(prefs: Prefs, id: String, dest: File) = withContext(Dispatchers.IO) {
         val t = token(prefs)

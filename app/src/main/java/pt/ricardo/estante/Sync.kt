@@ -19,31 +19,50 @@ object Sync {
         data object NoFile : Out()
     }
 
-    fun attach(c: Context, uri: Uri) {
-        try {
+    /** Valor de syncUri que quer dizer "pelo Google Drive, através do script". */
+    const val DRIVE = "drive"
+
+    /** Liga a um ficheiro escolhido no telemóvel. false = o Android não deixou guardar a autorização. */
+    fun attach(c: Context, uri: Uri): Boolean {
+        val ok = try {
             c.contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
-        } catch (_: Exception) { }
+            ); true
+        } catch (_: Exception) { false }
         Prefs(c).syncUri = uri.toString()
+        return ok
     }
+
+    fun useDrive(c: Context) { Prefs(c).syncUri = DRIVE; Prefs(c).syncError = null }
 
     suspend fun run(c: Context): Out = withContext(Dispatchers.IO) {
         val prefs = Prefs(c)
-        val uri = prefs.syncUri?.let { Uri.parse(it) } ?: return@withContext Out.NoFile
+        val raw = prefs.syncUri ?: return@withContext Out.NoFile
+        val viaDrive = raw == DRIVE
+        val uri = if (viaDrive) null else Uri.parse(raw)
         try {
-            val text = c.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+            val text = if (viaDrive) Drive.syncRead(prefs)
+                else c.contentResolver.openInputStream(uri!!)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
             val remote = if (text.isBlank()) emptyList() else Json.parseLibrary(text)
                 ?: return@withContext Out.Fail("O ficheiro escolhido não é uma cópia da Estante.").also { prefs.syncError = (it as Out.Fail).why }
             val merged = synchronized(Library) {
                 mergeLibraries(Library.all.value, remote).also { Library.replaceAll(it) }
             }
-            c.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(Json.library(merged).toByteArray()) }
+            if (viaDrive) Drive.syncWrite(prefs, Json.library(merged))
+            else c.contentResolver.openOutputStream(uri!!, "wt")!!.use { it.write(Json.library(merged).toByteArray()) }
             prefs.lastSync = System.currentTimeMillis()
             prefs.syncError = null
             Out.Ok(merged.count { !it.deleted })
+        } catch (e: SecurityException) {
+            val why = "O Android tirou à app a autorização para este ficheiro. Liga-a ao Google Drive aqui em baixo, ou escolhe o ficheiro outra vez em Mudar."
+            prefs.syncError = why
+            Out.Fail(why)
+        } catch (e: java.io.IOException) {
+            val why = "Sem internet ou o ficheiro não respondeu. Volta a tentar quando houver rede."
+            prefs.syncError = why
+            Out.Fail(why)
         } catch (e: Exception) {
-            val why = "Não consegui chegar ao ficheiro (${e.message ?: e.javaClass.simpleName})."
+            val why = "Não consegui sincronizar (${e.message ?: e.javaClass.simpleName})."
             prefs.syncError = why
             Out.Fail(why)
         }

@@ -293,6 +293,10 @@ class Prefs(c: Context) {
         get() = p.getString("owned_shelf", "biblioteca-cruz")!!
         set(v) { p.edit().putString("owned_shelf", v).apply() }
 
+    var syncDriveId: String
+        get() = p.getString("sync_drive_id", "")!!
+        set(v) { p.edit().putString("sync_drive_id", v).apply() }
+
     var syncUri: String?
         get() = p.getString("sync_uri", null)
         set(v) { p.edit().putString("sync_uri", v).apply() }

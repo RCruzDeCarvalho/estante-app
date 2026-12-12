@@ -57,6 +57,15 @@ val LocalToast = staticCompositionLocalOf<(String) -> Unit> { {} }
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Capas: guardadas nos ficheiros da app (o Android não as apaga para libertar espaço, ao contrário da cache),
+        // sem prazo de validade, e mantêm-se quando a app é actualizada. Só desaparecem se a app for desinstalada.
+        coil.Coil.setImageLoader(
+            coil.ImageLoader.Builder(applicationContext)
+                .diskCache { coil.disk.DiskCache.Builder().directory(filesDir.resolve("capas_guardadas")).maxSizeBytes(400L * 1024 * 1024).build() }
+                .respectCacheHeaders(false)
+                .crossfade(true)
+                .build()
+        )
         Library.load(this)
         Covers.init(this)
         Categorias.init(this)

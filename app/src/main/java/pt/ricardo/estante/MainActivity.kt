@@ -140,7 +140,7 @@ fun App() {
         }
         if (mp.getInt("migracao", 0) < 41) {
             // A sincronização por um ficheiro escolhido no telemóvel perdia a autorização: passa a ir pelo Drive
-            val pr = Prefs(this)
+            val pr = Prefs(ctx)
             if (pr.syncUri != null && pr.syncUri != Sync.DRIVE && pr.scriptUrl.startsWith("https://")) { pr.syncUri = Sync.DRIVE; pr.syncError = null }
             mp.edit().putInt("migracao", 41).apply()
         }

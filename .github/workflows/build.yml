@@ -24,7 +24,8 @@ jobs:
           gradle-version: "8.9"
 
       - name: Compilar
-        run: gradle assembleDebug --stacktrace
+        # O Maven Central às vezes responde "demasiados pedidos": tenta até três vezes
+        run: for i in 1 2 3; do gradle assembleDebug --stacktrace && exit 0; sleep 45; done; exit 1
 
       - name: Renomear APK
         id: ver

@@ -19,7 +19,7 @@ import java.util.UUID
 
 /**
  * Capas nossas (fotografia ou imagem escolhida).
- * Ficam em filesDir/capas e uma cópia vai para a pasta "Estante - capas" no Drive.
+ * Ficam em filesDir/capas e uma cópia vai para a pasta "Apps/Estante-app/Estante - capas" no Drive.
  * No livro, a capa fica como "local:<nome>" até chegar ao Drive e depois como "drive:<id>",
  * que o outro telemóvel descarrega quando precisa. Nada no Drive é alguma vez apagado.
  */

@@ -62,7 +62,7 @@ object Converter {
             Library.get(bookId)?.let { Library.upsert(it.copy(files = it.files + ef)) }
             "“${b.title}” convertido em ${rep.chapters} capítulos" +
                 (if (rep.ocrPages > 0) ", ${rep.ocrPages} páginas por reconhecimento de texto" else "") +
-                (if (driveError == null) ", e guardado no Drive em Estante - convertidos." else ". Ficou só neste telemóvel: $driveError")
+                (if (driveError == null) ", e guardado no Drive em Apps/Estante-app/Estante - convertidos." else ". Ficou só neste telemóvel: $driveError")
         } catch (e: Throwable) {
             tmp.delete()
             "Não consegui converter “${b.title}”: " +

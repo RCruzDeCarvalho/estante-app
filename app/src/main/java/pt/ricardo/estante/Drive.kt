@@ -25,6 +25,9 @@ object Drive {
 
     data class ScanResult(val files: Int, val added: Int, val joined: Int, val ignored: Int)
 
+    /** Pasta que guarda tudo o que é da app no Drive: O meu disco/Apps/Estante-app. */
+    private const val APP_FOLDER = "Estante-app"
+
     private val ebookExt = setOf("epub", "mobi", "azw", "azw3", "prc", "pdf", "djvu", "cbr", "cbz", "fb2", "txt", "rtf", "doc", "docx", "lit")
 
     fun script(prefs: Prefs): String = """
@@ -73,12 +76,20 @@ function listar() {
   return res;
 }
 
-// Pasta onde ficam as conversões de PDF para EPUB. É criada pelo script na raiz do Drive.
+// Pasta onde ficam as conversões de PDF para EPUB. É criada pelo script em Apps/Estante-app
+// (ou na raiz do Drive, se essa pasta não existir). Depois de criada, pode ser mudada de sítio.
 function pastaConvertidos() {
   const props = PropertiesService.getScriptProperties();
   const id = props.getProperty('CONV');
   if (id) { try { Drive.Files.get(id); return id; } catch (err) {} }
-  const f = Drive.Files.create({ name: 'Estante - convertidos', mimeType: 'application/vnd.google-apps.folder' });
+  const meta = { name: 'Estante - convertidos', mimeType: 'application/vnd.google-apps.folder' };
+  let f = null;
+  try {
+    const q = "name = '$APP_FOLDER' and mimeType = 'application/vnd.google-apps.folder' and trashed = false";
+    const casa = Drive.Files.list({ q: q, fields: 'files(id)' }).files;
+    if (casa && casa.length) f = Drive.Files.create(Object.assign({ parents: [casa[0].id] }, meta));
+  } catch (err) {}
+  if (!f) f = Drive.Files.create(meta);
   props.setProperty('CONV', f.id);
   return f.id;
 }
@@ -210,7 +221,7 @@ function out(o) {
     }
 
     /**
-     * Guarda no Drive um EPUB convertido, na pasta "Estante - convertidos" criada pelo script.
+     * Guarda no Drive um EPUB convertido, na pasta "Estante - convertidos" (Apps/Estante-app) criada pelo script.
      * É um ficheiro NOVO: o PDF original não é tocado. Devolve o id do ficheiro criado.
      */
     suspend fun upload(prefs: Prefs, file: File, name: String): String = withContext(Dispatchers.IO) {
@@ -241,27 +252,40 @@ function out(o) {
         JSONObject(body).getString("id")
     }
 
-    /**
-     * Pasta "Estante - capas" no Drive, criada pela própria app na primeira vez
-     * (a autorização drive.file só deixa a app mexer no que ela criou).
-     */
-    private fun coversFolder(prefs: Prefs, t: String): String {
-        prefs.coversFolder.takeIf { it.isNotBlank() }?.let { return it }
-        val q = URLEncoder.encode("name = 'Estante - capas' and mimeType = 'application/vnd.google-apps.folder' and trashed = false", "UTF-8")
-        val lc = (URL("https://www.googleapis.com/drive/v3/files?q=$q&fields=files(id)").openConnection() as HttpURLConnection).apply {
+    /** O id da primeira pasta com este nome, esteja onde estiver no Drive, ou null. */
+    private fun findFolder(t: String, name: String): String? {
+        val q = URLEncoder.encode("name = '$name' and mimeType = 'application/vnd.google-apps.folder' and trashed = false", "UTF-8")
+        val c = (URL("https://www.googleapis.com/drive/v3/files?q=$q&fields=files(id)").openConnection() as HttpURLConnection).apply {
             setRequestProperty("Authorization", "Bearer $t"); connectTimeout = 20_000; readTimeout = 30_000
         }
-        if (lc.responseCode in 200..299) {
-            val a = JSONObject(lc.inputStream.bufferedReader().readText()).optJSONArray("files")
-            if (a != null && a.length() > 0) return a.getJSONObject(0).getString("id").also { prefs.coversFolder = it }
-        }
-        val c = (URL("https://www.googleapis.com/drive/v3/files?fields=id").openConnection() as HttpURLConnection).apply {
+        if (c.responseCode !in 200..299) return null
+        val a = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("files")
+        return if (a != null && a.length() > 0) a.getJSONObject(0).getString("id") else null
+    }
+
+    /** Pede ao Drive uma pasta nova, dentro de [parent] ou na raiz. A resposta fica por ler. */
+    private fun createFolder(t: String, name: String, parent: String?): HttpURLConnection {
+        val meta = JSONObject().put("name", name).put("mimeType", "application/vnd.google-apps.folder")
+        if (parent != null) meta.put("parents", org.json.JSONArray().put(parent))
+        return (URL("https://www.googleapis.com/drive/v3/files?fields=id").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; doOutput = true
             setRequestProperty("Authorization", "Bearer $t")
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             connectTimeout = 20_000; readTimeout = 30_000
-        }
-        c.outputStream.use { it.write(JSONObject().put("name", "Estante - capas").put("mimeType", "application/vnd.google-apps.folder").toString().toByteArray()) }
+        }.also { c -> c.outputStream.use { it.write(meta.toString().toByteArray()) } }
+    }
+
+    /**
+     * Pasta "Estante - capas" no Drive, em Apps/Estante-app. É procurada pelo nome e guardada pelo id,
+     * por isso pode mudar de sítio. Se não existir, a app cria-a (a autorização drive.file só a deixa
+     * mexer no que ela criou). Se o Drive não deixar criar dentro de Estante-app, fica na raiz.
+     */
+    private fun coversFolder(prefs: Prefs, t: String): String {
+        prefs.coversFolder.takeIf { it.isNotBlank() }?.let { return it }
+        findFolder(t, "Estante - capas")?.let { prefs.coversFolder = it; return it }
+        val home = findFolder(t, APP_FOLDER)
+        var c = createFolder(t, "Estante - capas", home)
+        if (home != null && c.responseCode in listOf(403, 404)) c = createFolder(t, "Estante - capas", null)
         if (c.responseCode >= 400) throw IllegalStateException("O Drive não deixou criar a pasta das capas (${c.responseCode})")
         return JSONObject(c.inputStream.bufferedReader().readText()).getString("id").also { prefs.coversFolder = it }
     }
@@ -293,7 +317,8 @@ function out(o) {
     }
 
     // ---------- Sincronização pelo Drive ----------
-    // Um ficheiro "Estante - sincronizacao.json" na raiz do Drive, criado pela app.
+    // Um ficheiro "Estante - sincronizacao.json" em Apps/Estante-app, criado pela app.
+    // É procurado pelo nome e guardado pelo id, por isso pode mudar de sítio.
     // Os dois telemóveis usam o mesmo script (a mesma conta), por isso vêem o mesmo ficheiro.
     private const val SYNC_NAME = "Estante - sincronizacao.json"
 
@@ -322,6 +347,23 @@ function out(o) {
         c.inputStream.bufferedReader().readText()
     }
 
+    /** Cria o ficheiro de sincronização dentro de [parent] ou na raiz. A resposta fica por ler. */
+    private fun createSync(t: String, bytes: ByteArray, parent: String?): HttpURLConnection {
+        val boundary = "estante" + System.currentTimeMillis()
+        val meta = JSONObject().put("name", SYNC_NAME).put("mimeType", "application/json")
+        if (parent != null) meta.put("parents", org.json.JSONArray().put(parent))
+        return (URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 20_000; readTimeout = 60_000
+            setRequestProperty("Authorization", "Bearer $t"); setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+        }.also { conn ->
+            conn.outputStream.use { o ->
+                o.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: application/json\r\n\r\n".toByteArray())
+                o.write(bytes)
+                o.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+        }
+    }
+
     /** Grava o ficheiro de sincronização (cria-o da primeira vez). Só mexe neste ficheiro. */
     suspend fun syncWrite(prefs: Prefs, text: String) = withContext(Dispatchers.IO) {
         val t = token(prefs)
@@ -334,18 +376,9 @@ function out(o) {
                 setRequestProperty("Authorization", "Bearer $t"); setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }.also { conn -> conn.outputStream.use { it.write(bytes) } }
         } else {
-            val boundary = "estante" + System.currentTimeMillis()
-            val meta = JSONObject().put("name", SYNC_NAME).put("mimeType", "application/json").toString()
-            (URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"; doOutput = true; connectTimeout = 20_000; readTimeout = 60_000
-                setRequestProperty("Authorization", "Bearer $t"); setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
-            }.also { conn ->
-                conn.outputStream.use { o ->
-                    o.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: application/json\r\n\r\n".toByteArray())
-                    o.write(bytes)
-                    o.write("\r\n--$boundary--\r\n".toByteArray())
-                }
-            }
+            val home = findFolder(t, APP_FOLDER)
+            val first = createSync(t, bytes, home)
+            if (home != null && first.responseCode in listOf(403, 404)) createSync(t, bytes, null) else first
         }
         if (c.responseCode == 401) token = null
         if (c.responseCode == 404) prefs.syncDriveId = ""

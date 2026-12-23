@@ -569,7 +569,7 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
                 Library.upsert(
                     b.copy(
                         category = re?.category ?: b.category,
-                        tags = re?.let { (it.tags + b.tags).distinct().take(5) } ?: b.tags,
+                        tags = re?.takeIf { !b.tagsManual }?.let { (it.tags + b.tags).distinct().take(5) } ?: b.tags,
                         titleManual = b.titleManual || title.trim() != b.title,
                         authorManual = b.authorManual || author.trim() != b.author,
                         title = title.trim(), author = author.trim(), pages = pages.toIntOrNull() ?: 0, synopsis = synopsis.trim(),
@@ -698,6 +698,12 @@ private fun CategoryBlock(b: Book) {
                 )
             }
             HorizontalDivider()
+            // Desfaz a escolha à mão: a categoria volta a ser a pasta do livro na Books
+            val folder = Classify.folderCategory(b)
+            if (b.catManual && folder != null) DropdownMenuItem(
+                text = { Text("Seguir a pasta do Drive ($folder)") },
+                onClick = { menu = false; Library.upsert(b.copy(category = folder, catManual = false)) }
+            )
             DropdownMenuItem(text = { Text("Nova categoria…") }, onClick = { menu = false; newCat = true })
         }
     }
@@ -708,7 +714,7 @@ private fun CategoryBlock(b: Book) {
                 label = { Text("#$t") },
                 trailingIcon = {
                     Icon(androidx.compose.material.icons.Icons.Outlined.Close, "Tirar #$t",
-                        modifier = Modifier.size(16.dp).clickable { Library.upsert(b.copy(tags = b.tags - t, catManual = true)) })
+                        modifier = Modifier.size(16.dp).clickable { Library.upsert(b.copy(tags = b.tags - t, tagsManual = true)) })
                 }
             )
         }
@@ -728,7 +734,7 @@ private fun CategoryBlock(b: Book) {
             confirmButton = {
                 TextButton(enabled = v.isNotBlank(), onClick = {
                     val t = v.trim().lowercase().replace(Regex("\\s+"), "")
-                    if (t.isNotBlank()) Library.upsert(b.copy(tags = (b.tags + t).distinct(), catManual = true))
+                    if (t.isNotBlank()) Library.upsert(b.copy(tags = (b.tags + t).distinct(), tagsManual = true))
                     adding = false
                 }) { Text("Juntar") }
             },

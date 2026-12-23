@@ -27,7 +27,7 @@ object Drive {
         val ext get() = name.substringAfterLast('.', "").lowercase()
     }
 
-    data class ScanResult(val files: Int, val added: Int, val joined: Int, val ignored: Int, val renamed: Int = 0)
+    data class ScanResult(val files: Int, val added: Int, val joined: Int, val ignored: Int, val renamed: Int = 0, val moved: Int = 0)
 
     /** Pasta que guarda tudo o que é da app no Drive: O meu disco/Apps/Estante-app. */
     private const val APP_FOLDER = "Estante-app"
@@ -184,6 +184,7 @@ function out(o) {
         val ids = books.mapTo(HashSet()) { it.id }
         fun newId(fileId: String) = bookId(fileId).takeIf { ids.add(it) } ?: UUID.randomUUID().toString()
         val audio = Audiobooks.merge(books, remote, reader, now, ::newId)
+        val moved = followFolders(books, now)
         val byKey = HashMap<String, Int>()
         val byMain = HashMap<String, Int>()   // título sem subtítulo, só para livros que já estavam na estante
         books.forEachIndexed { i, b ->
@@ -209,8 +210,7 @@ function out(o) {
                     id = newId(rf.id),
                     title = title, author = author, format = Fmt.EBOOK, owned = true,
                     files = listOf(ef), added = today(), updated = now,
-                    states = if (reader.isNotBlank()) mapOf(reader to RState(status = St.TO_READ, updated = now)) else emptyMap(),
-                    shelves = if (rf.path.isNotBlank()) listOf(rf.path) else emptyList()
+                    states = if (reader.isNotBlank()) mapOf(reader to RState(status = St.TO_READ, updated = now)) else emptyMap()
                 )
                 books.add(b); byKey[key] = books.size - 1
                 added++
@@ -218,7 +218,7 @@ function out(o) {
             known.add(rf.id)
         }
         if (added + joined > 0 || books != Library.all.value) Library.replaceAll(books)
-        return ScanResult(remote.size, added, joined, ignored, renamed + audio.renamed)
+        return ScanResult(remote.size, added, joined, ignored, renamed + audio.renamed, moved)
     }
 
     private fun bookId(fileId: String) = UUID.nameUUIDFromBytes("drive:$fileId".toByteArray()).toString()
@@ -232,18 +232,33 @@ function out(o) {
             var b = old
             old.files.forEach { f ->
                 val rf = byId[f.id]
-                if (rf != null && rf.name != f.name) b = followName(b, f, rf)
+                if (rf == null) return@forEach
+                if (rf.name != f.name) b = followName(b, f, rf)
+                else if (rf.path != f.path) b = b.copy(files = b.files.map { if (it.id == f.id) it.copy(path = rf.path) else it })
             }
             if (b == old) return@forEachIndexed
             if (b.title != old.title || b.author != old.author) {
                 n++
                 if (!b.catManual) {
                     val c = Classify.classify(b)
-                    b = b.copy(category = c.category, tags = (c.tags + b.tags).distinct().take(5))
+                    b = b.copy(category = c.category, tags = if (b.tagsManual) b.tags else (c.tags + b.tags).distinct().take(5))
                 }
                 if (b.cover == "-") b = b.copy(cover = "")   // com o nome novo, vale a pena voltar a procurar a capa
             }
             books[i] = b.copy(updated = now)
+        }
+        return n
+    }
+
+    /** A categoria acompanha a pasta do livro na Books, menos quando foi escolhida à mão. Devolve quantos mudaram. */
+    private fun followFolders(books: MutableList<Book>, now: Long): Int {
+        var n = 0
+        books.forEachIndexed { i, b ->
+            if (b.deleted || b.catManual) return@forEachIndexed
+            val c = Classify.folderCategory(b) ?: return@forEachIndexed
+            if (c == b.category) return@forEachIndexed
+            if (b.category.isNotBlank()) n++      // sem categoria é porque acabou de entrar
+            books[i] = b.copy(category = c, updated = now)
         }
         return n
     }
@@ -290,12 +305,14 @@ function out(o) {
             val t = android.os.SystemClock.elapsedRealtime()
             if (lastAuto > 0 && t - lastAuto < SCAN_EVERY) return
             val files = list(prefs)
+            val before = Library.all.value
             // Os livros da pasta são do Ricardo: ficam "por ler" para ele, seja qual for o telemóvel que os encontra
             val r = withContext(Dispatchers.Default) { merge(files, "ricardo") }
             lastAuto = t
             prefs.lastDriveScan = System.currentTimeMillis()
-            if (r.added + r.joined + r.renamed > 0) news.value = summary(r)
-            if (r.added + r.joined + r.renamed > 0) Sync.run(c)
+            if (r.added + r.joined + r.renamed + r.moved > 0) news.value = summary(r)
+            // Sincroniza também mudanças que não dão mensagem (um ficheiro que só mudou de sítio, por exemplo)
+            if (Library.all.value !== before) Sync.run(c)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -309,7 +326,8 @@ function out(o) {
         return "Do Drive: " + listOfNotNull(
             r.added.takeIf { it > 0 }?.let { n(it, "livro novo", "livros novos") },
             r.joined.takeIf { it > 0 }?.let { n(it, "ficheiro junto a um livro que já tinhas", "ficheiros juntos a livros que já tinhas") },
-            r.renamed.takeIf { it > 0 }?.let { n(it, "nome actualizado", "nomes actualizados") }
+            r.renamed.takeIf { it > 0 }?.let { n(it, "nome actualizado", "nomes actualizados") },
+            r.moved.takeIf { it > 0 }?.let { n(it, "categoria actualizada", "categorias actualizadas") }
         ).joinToString(", ") + "."
     }
 

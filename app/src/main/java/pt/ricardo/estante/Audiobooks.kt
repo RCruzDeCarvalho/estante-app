@@ -15,8 +15,11 @@ object Audiobooks {
     private val disc = Regex("""(?i)^(cd|disc|disk|disco|parte|part)[\s_.-]*\d+$""")
     private val shelfName = Regex("""(?i)^(audio\s?books?|audio\s?livros?|áudio\s?livros?)$""")
 
+    /** A pasta que junta os audiolivros, e não um deles. */
+    fun isShelf(folder: String) = shelfName.matches(folder)
+
     /** A pasta do livro: "Duna/CD 1" pertence a "Duna". */
-    private fun home(path: String): String {
+    fun home(path: String): String {
         val last = path.substringAfterLast('/')
         return if ('/' in path && disc.matches(last)) path.substringBeforeLast('/') else path
     }
@@ -43,7 +46,7 @@ object Audiobooks {
         fun ef(f: Drive.RemoteFile) = EFile(f.id, f.name, f.size, f.ext, f.path)
         return audio.groupBy { home(it.path) }.toSortedMap().flatMap { (h, fs) ->
             // Ficheiros soltos na raiz, na pasta "Audiobooks" ou ao lado de outras pastas com áudio: um livro cada um
-            val loose = h.isBlank() || shelfName.matches(h.substringAfterLast('/')) || homes.any { it.startsWith("$h/") }
+            val loose = h.isBlank() || ('/' !in h && Classify.isNumbered(h)) || shelfName.matches(h.substringAfterLast('/')) || homes.any { it.startsWith("$h/") }
             if (loose) fs.sortedWith(compareBy(natural) { it.name }).map { Group(it.name.substringBeforeLast('.'), listOf(ef(it)), "") }
             else listOf(
                 Group(
@@ -85,7 +88,7 @@ object Audiobooks {
                     renamed++
                     if (!b.catManual) {
                         val c = Classify.classify(b)
-                        b = b.copy(category = c.category, tags = (c.tags + b.tags).distinct().take(5))
+                        b = b.copy(category = c.category, tags = if (b.tagsManual) b.tags else (c.tags + b.tags).distinct().take(5))
                     }
                 }
                 books[own] = b.copy(cover = cover(b, g), updated = now)

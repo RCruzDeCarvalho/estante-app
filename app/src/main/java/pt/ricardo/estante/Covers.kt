@@ -173,7 +173,7 @@ object Categorias : Pass("procuras_categorias.tsv") {
         if (e.text.isBlank() || !wants(cur, true)) return nb to false
         val r = Classify.classify(cur, e.text)
         if (r.category == "Outros") return nb to false
-        return nb.copy(category = r.category, tags = (cur.tags + r.tags).distinct().take(5)) to true
+        return nb.copy(category = r.category, tags = if (cur.tagsManual) cur.tags else (cur.tags + r.tags).distinct().take(5)) to true
     }
 }
 

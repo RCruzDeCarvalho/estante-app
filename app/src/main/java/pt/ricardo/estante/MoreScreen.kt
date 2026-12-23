@@ -453,7 +453,8 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
     var askUnlock by remember { mutableStateOf(false) }
 
     Text(
-        "A app junta à estante os livros da tua pasta Books. Para ler, descarrega uma cópia para o telemóvel, " +
+        "A app junta à estante os livros da tua pasta Books e das subpastas. Procura-os sozinha quando a abres, " +
+            "e o botão em baixo serve para procurar já. Se mudares o nome a um ficheiro, o título acompanha, menos nos que corrigiste à mão. Para ler, descarrega uma cópia para o telemóvel, " +
             "que depois podes tirar. O Drive só é lido: nada lá é alterado, movido ou apagado.",
         style = MaterialTheme.typography.bodyMedium
     )
@@ -526,7 +527,7 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
                     val res = Drive.merge(files, me)
                     prefs.lastDriveScan = System.currentTimeMillis()
                     showSteps = false
-                    toast("${res.files} ficheiros. ${res.added} livros novos, ${res.joined} juntos a livros que já tinhas.")
+                    toast("${res.files} ficheiros. ${res.added} livros novos, ${res.joined} juntos a livros que já tinhas, ${res.renamed} nomes actualizados.")
                     onDone()
                     Sync.run(ctx)
                 } catch (e: Exception) {

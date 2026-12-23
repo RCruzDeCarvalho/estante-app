@@ -3,6 +3,7 @@ name: Compilar APK
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -27,7 +28,11 @@ jobs:
         # O Maven Central às vezes responde "demasiados pedidos": tenta até três vezes
         run: for i in 1 2 3; do gradle assembleDebug --stacktrace && exit 0; sleep 45; done; exit 1
 
+      - name: Testes
+        run: gradle testDebugUnitTest --stacktrace
+
       - name: Renomear APK
+        if: github.event_name != 'pull_request'
         id: ver
         run: |
           V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
@@ -35,6 +40,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "estante-v$V.apk"
 
       - name: Publicar versão
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.name }}-${{ github.run_number }}

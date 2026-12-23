@@ -568,6 +568,8 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
                     b.copy(
                         category = re?.category ?: b.category,
                         tags = re?.let { (it.tags + b.tags).distinct().take(5) } ?: b.tags,
+                        titleManual = b.titleManual || title.trim() != b.title,
+                        authorManual = b.authorManual || author.trim() != b.author,
                         title = title.trim(), author = author.trim(), pages = pages.toIntOrNull() ?: 0, synopsis = synopsis.trim(),
                         year = year.toIntOrNull() ?: 0, publisher = publisher.trim(), cover = cover.trim().ifBlank { if (b.cover == "-") "-" else "" },
                         isbn13 = if (clean.length == 13) clean else b.isbn13.takeIf { clean.isBlank() } ?: "",

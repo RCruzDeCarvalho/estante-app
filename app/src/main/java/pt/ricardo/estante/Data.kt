@@ -101,6 +101,8 @@ data class Book(
     val category: String = "",
     val tags: List<String> = emptyList(),     // hashtags, sem o #
     val catManual: Boolean = false,           // mudada à mão: a arrumação automática não lhe mexe
+    val titleManual: Boolean = false,         // título corrigido à mão: não acompanha o nome do ficheiro no Drive
+    val authorManual: Boolean = false,        // o mesmo, para o autor
     val states: Map<String, RState> = emptyMap(),   // leitor -> estado
     val updated: Long = 0L,
     val deleted: Boolean = false
@@ -164,6 +166,7 @@ object Json {
             .put("adaptChecked", b.adaptChecked)
             .put("loan", b.loan?.let { JSONObject().put("to", it.to).put("since", it.since) } ?: JSONObject.NULL)
             .put("files", fs).put("category", b.category).put("tags", JSONArray(b.tags)).put("catManual", b.catManual)
+            .put("titleManual", b.titleManual).put("authorManual", b.authorManual)
             .put("states", st).put("updated", b.updated).put("deleted", b.deleted)
     }
 
@@ -191,6 +194,7 @@ object Json {
             adaptations = o.optJSONArray("adaptations")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.map { Adaptation(it.optString("title"), it.optInt("year"), it.optString("kind"), it.optString("imdb")) } } ?: emptyList(),
             adaptChecked = o.optLong("adaptChecked"), loan = loan, files = fs,
             category = o.optString("category"), catManual = o.optBoolean("catManual"),
+            titleManual = o.optBoolean("titleManual"), authorManual = o.optBoolean("authorManual"),
             tags = o.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             states = st, updated = o.optLong("updated"), deleted = o.optBoolean("deleted")
         )

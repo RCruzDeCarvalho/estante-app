@@ -76,7 +76,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch { Sync.run(applicationContext) }
+        lifecycleScope.launch {
+            // Primeiro sincroniza, depois procura livros novos e nomes mudados na pasta do Drive
+            if (Sync.run(applicationContext) !is Sync.Out.Fail) Drive.autoScan(applicationContext)
+        }
     }
 
     override fun onPause() {
@@ -156,6 +159,11 @@ fun App() {
     // Mensagens das conversões em segundo plano
     androidx.compose.runtime.LaunchedEffect(Unit) {
         Converter.finished.collect { m -> if (m != null) { toast(m); Converter.finished.value = null } }
+    }
+
+    // Livros novos e nomes mudados que a procura automática encontrou no Drive
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        Drive.news.collect { m -> if (m != null) { toast(m); Drive.news.value = null } }
     }
 
     // No menu de raiz, a seta para trás leva primeiro à Estante e depois pergunta se é para sair

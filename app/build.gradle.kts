@@ -12,8 +12,8 @@ android {
         applicationId = "pt.ricardo.estante"
         minSdk = 26
         targetSdk = 34
-        versionCode = 42
-        versionName = "4.2"
+        versionCode = 43
+        versionName = "4.3"
     }
 
     // Chave fixa para que cada nova versão instale por cima da anterior
@@ -65,4 +65,5 @@ dependencies {
     // Banda desenhada em CBR (RAR)
     implementation("com.github.junrar:junrar:7.5.5")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

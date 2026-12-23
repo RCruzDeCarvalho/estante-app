@@ -47,7 +47,7 @@ data class RState(
     val page: Int = 0,             // página actual, para "a ler"
     val review: String = "",
     val pct: Int = 0,              // progresso no livro digital, 0..100
-    val epos: String = "",         // posição no livro digital ("3:0.42" = capítulo 3, 42 %; "p:57" = página 57 do PDF)
+    val epos: String = "",         // posição no livro digital ("3:0.42" = capítulo 3, 42 %; "p:57" = página 57 do PDF; "a:id:ms" = faixa e milissegundos)
     val updated: Long = 0L
 )
 
@@ -372,6 +372,11 @@ class Prefs(c: Context) {
     var ttsRate: Float
         get() = p.getFloat("tts_rate", 1.0f)
         set(v) { p.edit().putFloat("tts_rate", v).apply() }
+
+    /** Velocidade dos audiolivros. */
+    var audioRate: Float
+        get() = p.getFloat("audio_rate", 1.0f)
+        set(v) { p.edit().putFloat("audio_rate", v).apply() }
 
     var gridView: Boolean
         get() = p.getBoolean("grid_view", false)

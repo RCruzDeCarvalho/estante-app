@@ -182,16 +182,18 @@ function out(o) {
         val renamed = followNames(books, remote, now)
         val known = books.flatMap { b -> b.files.map { it.id } }.toHashSet()
         val ids = books.mapTo(HashSet()) { it.id }
+        fun newId(fileId: String) = bookId(fileId).takeIf { ids.add(it) } ?: UUID.randomUUID().toString()
+        val audio = Audiobooks.merge(books, remote, reader, now, ::newId)
         val byKey = HashMap<String, Int>()
         val byMain = HashMap<String, Int>()   // título sem subtítulo, só para livros que já estavam na estante
         books.forEachIndexed { i, b ->
-            if (b.deleted) return@forEachIndexed
+            if (b.deleted || b.hasAudio) return@forEachIndexed
             byKey.putIfAbsent(normKey(b.title, b.author), i)
             mainKey(b.title, b.author)?.let { byMain.putIfAbsent(it, i) }
         }
-        var added = 0; var joined = 0; var ignored = 0
+        var added = audio.added; var joined = audio.joined; var ignored = 0
         remote.forEach { rf ->
-            if (rf.id in known) return@forEach
+            if (rf.id in known || rf.ext in Audiobooks.exts) return@forEach
             if (rf.ext !in ebookExt) { ignored++; return@forEach }
             val (title, author) = Ebooks.parseName(rf.name)
             val ef = EFile(rf.id, rf.name, rf.size, rf.ext, rf.path)
@@ -204,7 +206,7 @@ function out(o) {
             } else {
                 // O id vem do ficheiro: se os dois telemóveis o encontrarem ao mesmo tempo, a sincronização vê um só livro
                 val b = Book(
-                    id = bookId(rf.id).takeIf { ids.add(it) } ?: UUID.randomUUID().toString(),
+                    id = newId(rf.id),
                     title = title, author = author, format = Fmt.EBOOK, owned = true,
                     files = listOf(ef), added = today(), updated = now,
                     states = if (reader.isNotBlank()) mapOf(reader to RState(status = St.TO_READ, updated = now)) else emptyMap(),
@@ -216,7 +218,7 @@ function out(o) {
             known.add(rf.id)
         }
         if (added + joined > 0 || books != Library.all.value) Library.replaceAll(books)
-        return ScanResult(remote.size, added, joined, ignored, renamed)
+        return ScanResult(remote.size, added, joined, ignored, renamed + audio.renamed)
     }
 
     private fun bookId(fileId: String) = UUID.nameUUIDFromBytes("drive:$fileId".toByteArray()).toString()
@@ -226,7 +228,7 @@ function out(o) {
         val byId = remote.associateBy { it.id }
         var n = 0
         books.forEachIndexed { i, old ->
-            if (old.deleted) return@forEachIndexed
+            if (old.deleted || old.hasAudio) return@forEachIndexed     // os audiolivros seguem o nome da pasta (Audiobooks)
             var b = old
             old.files.forEach { f ->
                 val rf = byId[f.id]

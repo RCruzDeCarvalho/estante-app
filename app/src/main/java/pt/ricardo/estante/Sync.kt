@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -35,7 +37,12 @@ object Sync {
 
     fun useDrive(c: Context) { Prefs(c).syncUri = DRIVE; Prefs(c).syncError = null }
 
-    suspend fun run(c: Context): Out = withContext(Dispatchers.IO) {
+    private val lock = Mutex()
+
+    /** Uma de cada vez: duas ao mesmo tempo podiam escrever no Drive uma lista já ultrapassada. */
+    suspend fun run(c: Context): Out = lock.withLock { runLocked(c) }
+
+    private suspend fun runLocked(c: Context): Out = withContext(Dispatchers.IO) {
         val prefs = Prefs(c)
         val raw = prefs.syncUri ?: return@withContext Out.NoFile
         val viaDrive = raw == DRIVE

@@ -106,8 +106,8 @@ fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit, onRead: (String, 
                             )
                         }
                     }
-                    val ef = Shelf.best(b)?.takeIf { Shelf.canRead(it) && Shelf.has(ctx, it) }
-                    if (ef != null) TextButton(onClick = { onRead(b.id, ef) }) { Text("Ler") }
+                    val ef = Shelf.best(b)?.takeIf { it.isAudio || (Shelf.canRead(it) && Shelf.has(ctx, it)) }
+                    if (ef != null) TextButton(onClick = { onRead(b.id, ef) }) { Text(if (ef.isAudio) "Ouvir" else "Ler") }
                     else TextButton(onClick = { pageFor = b }) { Text("Página") }
                 }
             }

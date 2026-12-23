@@ -166,6 +166,14 @@ fun App() {
         Drive.news.collect { m -> if (m != null) { toast(m); Drive.news.value = null } }
     }
 
+    // Avisos do leitor de audiolivros e dos downloads
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        AudioPlayer.message.collect { m -> if (m != null) { toast(m); AudioPlayer.message.value = null } }
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        AudioStore.message.collect { m -> if (m != null) { toast(m); AudioStore.message.value = null } }
+    }
+
     // No menu de raiz, a seta para trás leva primeiro à Estante e depois pergunta se é para sair
     var confirmExit by remember { mutableStateOf(false) }
     BackHandler(enabled = open == null && reading == null) {
@@ -176,8 +184,8 @@ fun App() {
         title = { Text("Sair da Estante?") },
         text = {
             Text(
-                if (Converter.job.value != null || Narrator.state.value != null)
-                    "A conversão ou a leitura em voz alta continuam em segundo plano."
+                if (Converter.job.value != null || Narrator.state.value != null || AudioPlayer.state.value != null)
+                    "A conversão, a leitura em voz alta ou o audiolivro continuam em segundo plano."
                 else "Até à próxima leitura."
             )
         },
@@ -244,6 +252,7 @@ fun App() {
                 val bid = key.substringBefore('|'); val fid = key.substringAfter('|')
                 val f = Library.get(bid)?.files?.firstOrNull { it.id == fid }
                 if (f == null) reading = null
+                else if (f.isAudio) AudioScreen(bid, onClose = { reading = null })
                 else androidx.compose.runtime.key(key) { ReaderScreen(bid, f, onClose = { reading = null }) }
             }
 

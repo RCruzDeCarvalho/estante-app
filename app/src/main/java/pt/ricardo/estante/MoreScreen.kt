@@ -454,7 +454,7 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
 
     Text(
         "A app junta à estante os livros da tua pasta Books e das subpastas. Procura-os sozinha quando a abres, " +
-            "e o botão em baixo serve para procurar já. Se mudares o nome a um ficheiro, o título acompanha, menos nos que corrigiste à mão. Para ler, descarrega uma cópia para o telemóvel, " +
+            "e o botão em baixo serve para procurar já. Se mudares o nome a um ficheiro, o título acompanha, menos nos que corrigiste à mão. Uma pasta com MP3 é um audiolivro, com o nome da pasta (Autor - Título). Para ler, descarrega uma cópia para o telemóvel, " +
             "que depois podes tirar. O Drive só é lido: nada lá é alterado, movido ou apagado.",
         style = MaterialTheme.typography.bodyMedium
     )
@@ -560,6 +560,7 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
             TextButton(onClick = {
                 confirmClear = false
                 scope.launch {
+                    AudioPlayer.stop()
                     withContext(Dispatchers.IO) { Shelf.removeAll(ctx) }
                     used = Shelf.used(ctx); toast("Cópias tiradas do telemóvel")
                 }

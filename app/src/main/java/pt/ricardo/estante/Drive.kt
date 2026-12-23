@@ -2,13 +2,17 @@ package pt.ricardo.estante
 
 import android.content.Context
 import android.os.Environment
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.UUID
 
 /**
  * Ligação SÓ DE LEITURA à pasta Books do Google Drive.
@@ -23,7 +27,7 @@ object Drive {
         val ext get() = name.substringAfterLast('.', "").lowercase()
     }
 
-    data class ScanResult(val files: Int, val added: Int, val joined: Int, val ignored: Int)
+    data class ScanResult(val files: Int, val added: Int, val joined: Int, val ignored: Int, val renamed: Int = 0)
 
     /** Pasta que guarda tudo o que é da app no Drive: O meu disco/Apps/Estante-app. */
     private const val APP_FOLDER = "Estante-app"
@@ -166,25 +170,30 @@ function out(o) {
     /**
      * Junta os ficheiros do Drive à estante. Livros que já existem (pelo título e autor) ganham o ficheiro.
      * Os outros entram como livros novos em formato e-book. Ficheiros já conhecidos não são repetidos,
-     * nem os de livros que foram tirados da estante.
+     * nem os de livros que foram tirados da estante. Se um ficheiro conhecido mudou de nome, o livro acompanha
+     * (ver followName).
      */
     /** reader: os livros digitais novos ficam "por ler" para este leitor. */
     fun merge(remote: List<RemoteFile>, reader: String = ""): ScanResult = synchronized(Library) { mergeLocked(remote, reader) }
 
     private fun mergeLocked(remote: List<RemoteFile>, reader: String): ScanResult {
         val books = Library.all.value.toMutableList()
+        val now = System.currentTimeMillis()
+        val renamed = followNames(books, remote, now)
         val known = books.flatMap { b -> b.files.map { it.id } }.toHashSet()
+        val ids = books.mapTo(HashSet()) { it.id }
+        fun newId(fileId: String) = bookId(fileId).takeIf { ids.add(it) } ?: UUID.randomUUID().toString()
+        val audio = Audiobooks.merge(books, remote, reader, now, ::newId)
         val byKey = HashMap<String, Int>()
         val byMain = HashMap<String, Int>()   // título sem subtítulo, só para livros que já estavam na estante
         books.forEachIndexed { i, b ->
-            if (b.deleted) return@forEachIndexed
+            if (b.deleted || b.hasAudio) return@forEachIndexed
             byKey.putIfAbsent(normKey(b.title, b.author), i)
             mainKey(b.title, b.author)?.let { byMain.putIfAbsent(it, i) }
         }
-        val now = System.currentTimeMillis()
-        var added = 0; var joined = 0; var ignored = 0
+        var added = audio.added; var joined = audio.joined; var ignored = 0
         remote.forEach { rf ->
-            if (rf.id in known) return@forEach
+            if (rf.id in known || rf.ext in Audiobooks.exts) return@forEach
             if (rf.ext !in ebookExt) { ignored++; return@forEach }
             val (title, author) = Ebooks.parseName(rf.name)
             val ef = EFile(rf.id, rf.name, rf.size, rf.ext, rf.path)
@@ -195,7 +204,9 @@ function out(o) {
                 books[idx] = b.copy(files = b.files + ef, updated = now)
                 joined++
             } else {
+                // O id vem do ficheiro: se os dois telemóveis o encontrarem ao mesmo tempo, a sincronização vê um só livro
                 val b = Book(
+                    id = newId(rf.id),
                     title = title, author = author, format = Fmt.EBOOK, owned = true,
                     files = listOf(ef), added = today(), updated = now,
                     states = if (reader.isNotBlank()) mapOf(reader to RState(status = St.TO_READ, updated = now)) else emptyMap(),
@@ -206,8 +217,100 @@ function out(o) {
             }
             known.add(rf.id)
         }
-        Library.replaceAll(books)
-        return ScanResult(remote.size, added, joined, ignored)
+        if (added + joined > 0 || books != Library.all.value) Library.replaceAll(books)
+        return ScanResult(remote.size, added, joined, ignored, renamed + audio.renamed)
+    }
+
+    private fun bookId(fileId: String) = UUID.nameUUIDFromBytes("drive:$fileId".toByteArray()).toString()
+
+    /** Actualiza os livros cujos ficheiros mudaram de nome no Drive. Devolve quantos mudaram de título ou autor. */
+    private fun followNames(books: MutableList<Book>, remote: List<RemoteFile>, now: Long): Int {
+        val byId = remote.associateBy { it.id }
+        var n = 0
+        books.forEachIndexed { i, old ->
+            if (old.deleted || old.hasAudio) return@forEachIndexed     // os audiolivros seguem o nome da pasta (Audiobooks)
+            var b = old
+            old.files.forEach { f ->
+                val rf = byId[f.id]
+                if (rf != null && rf.name != f.name) b = followName(b, f, rf)
+            }
+            if (b == old) return@forEachIndexed
+            if (b.title != old.title || b.author != old.author) {
+                n++
+                if (!b.catManual) {
+                    val c = Classify.classify(b)
+                    b = b.copy(category = c.category, tags = (c.tags + b.tags).distinct().take(5))
+                }
+                if (b.cover == "-") b = b.copy(cover = "")   // com o nome novo, vale a pena voltar a procurar a capa
+            }
+            books[i] = b.copy(updated = now)
+        }
+        return n
+    }
+
+    /**
+     * O título e o autor só acompanham o ficheiro se ainda forem os que a app tirou do nome antigo.
+     * Se forem outros (corrigidos à mão, do Goodreads, do código de barras), ficam, e isso fica assente
+     * para as mudanças de nome seguintes. Capa, progresso, notas e citações não são tocados.
+     */
+    private fun followName(b: Book, f: EFile, rf: RemoteFile): Book {
+        val files = b.files.map { if (it.id == f.id) it.copy(name = rf.name, path = rf.path) else it }
+        val (oldTitle, oldAuthor) = Ebooks.parseName(f.name)
+        val (newTitle, newAuthor) = Ebooks.parseName(rf.name)
+        val fromFile = b.format == Fmt.EBOOK && b.goodreadsId.isBlank()
+        val keepTitle = b.titleManual || !fromFile || b.title != oldTitle
+        val keepAuthor = b.authorManual || !fromFile || b.author != oldAuthor
+        return b.copy(
+            files = files,
+            title = if (keepTitle || newTitle.isBlank()) b.title else newTitle,
+            // Um nome novo sem autor não apaga o que já se sabia, a não ser que esse "autor" fosse afinal o título
+            author = if (keepAuthor || (newAuthor.isBlank() && b.author != newTitle)) b.author else newAuthor,
+            titleManual = keepTitle, authorManual = keepAuthor
+        )
+    }
+
+    // ---------- Procura automática, ao abrir a app ----------
+
+    private const val SCAN_EVERY = 10 * 60_000L
+    private val autoLock = Mutex()
+    private var lastAuto = 0L
+
+    /** Mensagem para mostrar quando a procura automática encontra novidades. */
+    val news = MutableStateFlow<String?>(null)
+
+    /**
+     * Lê a pasta dos livros sem ser preciso carregar em nada. Corre depois de uma sincronização bem sucedida,
+     * para nunca escrever por cima de alterações do outro telemóvel. Entre idas e vindas à app, espera 10 minutos.
+     * Falha em silêncio (sem internet, por exemplo): o botão em Mais continua a dizer o que correu mal.
+     */
+    suspend fun autoScan(c: Context) {
+        val prefs = Prefs(c)
+        if (!prefs.scriptUrl.startsWith("https://") || !autoLock.tryLock()) return
+        try {
+            val t = android.os.SystemClock.elapsedRealtime()
+            if (lastAuto > 0 && t - lastAuto < SCAN_EVERY) return
+            val files = list(prefs)
+            // Os livros da pasta são do Ricardo: ficam "por ler" para ele, seja qual for o telemóvel que os encontra
+            val r = withContext(Dispatchers.Default) { merge(files, "ricardo") }
+            lastAuto = t
+            prefs.lastDriveScan = System.currentTimeMillis()
+            if (r.added + r.joined + r.renamed > 0) news.value = summary(r)
+            if (r.added + r.joined + r.renamed > 0) Sync.run(c)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        } finally {
+            autoLock.unlock()
+        }
+    }
+
+    fun summary(r: ScanResult): String {
+        fun n(k: Int, one: String, many: String) = if (k == 1) "1 $one" else "$k $many"
+        return "Do Drive: " + listOfNotNull(
+            r.added.takeIf { it > 0 }?.let { n(it, "livro novo", "livros novos") },
+            r.joined.takeIf { it > 0 }?.let { n(it, "ficheiro junto a um livro que já tinhas", "ficheiros juntos a livros que já tinhas") },
+            r.renamed.takeIf { it > 0 }?.let { n(it, "nome actualizado", "nomes actualizados") }
+        ).joinToString(", ") + "."
     }
 
     /** Título sem subtítulo ("Divergent Mind: Thriving…" → "Divergent Mind"), excepto em volumes de séries. */

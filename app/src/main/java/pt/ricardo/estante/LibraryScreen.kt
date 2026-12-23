@@ -142,8 +142,8 @@ fun LibraryScreen(books: List<Book>, onOpen: (String) -> Unit, onAdd: () -> Unit
                 formats.isEmpty() || formats.any { f ->
                     when (f) {
                         "papel" -> b.format == Fmt.PAPER && b.owned
-                        "ebook" -> b.format == Fmt.EBOOK || b.files.isNotEmpty()
-                        "audio" -> b.format == Fmt.AUDIO
+                        "ebook" -> b.format == Fmt.EBOOK || (b.files.isNotEmpty() && !b.hasAudio)
+                        "audio" -> b.format == Fmt.AUDIO || b.hasAudio
                         else -> false
                     }
                 }
@@ -329,7 +329,7 @@ fun CoverCell(b: Book, modifier: Modifier = Modifier, onClick: () -> Unit) {
                         .background(dot).border(1.5.dp, MaterialTheme.colorScheme.surface, androidx.compose.foundation.shape.CircleShape)
                 )
                 if (b.files.isNotEmpty() || b.format != Fmt.PAPER) Text(
-                    if (b.format == Fmt.AUDIO) "ÁUDIO" else "DIGITAL",
+                    if (b.format == Fmt.AUDIO || b.hasAudio) "ÁUDIO" else "DIGITAL",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
                         .clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))

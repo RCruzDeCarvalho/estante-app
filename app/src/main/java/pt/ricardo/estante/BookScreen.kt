@@ -123,6 +123,7 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
         }
         if (st == St.READ && !wasRead) {
             if (b.files.isNotEmpty() && Prefs(ctx).removeWhenRead) scope.launch {
+                AudioPlayer.stopIf(b.id)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Shelf.remove(ctx, b) }
             }
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -265,7 +266,8 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                     }
                 }
 
-                if (b.files.isNotEmpty()) EbookBlock(b, s, onRead)
+                if (b.hasAudio) AudioBlock(b, s, onRead)
+                else if (b.files.isNotEmpty()) EbookBlock(b, s, onRead)
 
                 CategoryBlock(b)
 
@@ -552,7 +554,7 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
                     }
                 }
                 if (CoverPhotos.isOurs(cover)) Text(
-                    "Fotografia tua. Uma cópia fica guardada no Drive, na pasta Apps/Estante-app/Estante - capas.",
+                    if (b.hasAudio) "Imagem tua, guardada no Drive." else "Fotografia tua. Uma cópia fica guardada no Drive, na pasta Apps/Estante-app/Estante - capas.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                 ) else OutlinedTextField(cover.takeIf { it != "-" } ?: "", { cover = it }, label = { Text("Ou endereço da capa na internet") }, singleLine = true)
                 if (cover.isNotBlank() && cover != "-") TextButton(onClick = { cover = "" }) { Text("Tirar esta capa") }
@@ -568,6 +570,8 @@ fun EditBookDialog(b: Book, onDone: () -> Unit) {
                     b.copy(
                         category = re?.category ?: b.category,
                         tags = re?.let { (it.tags + b.tags).distinct().take(5) } ?: b.tags,
+                        titleManual = b.titleManual || title.trim() != b.title,
+                        authorManual = b.authorManual || author.trim() != b.author,
                         title = title.trim(), author = author.trim(), pages = pages.toIntOrNull() ?: 0, synopsis = synopsis.trim(),
                         year = year.toIntOrNull() ?: 0, publisher = publisher.trim(), cover = cover.trim().ifBlank { if (b.cover == "-") "-" else "" },
                         isbn13 = if (clean.length == 13) clean else b.isbn13.takeIf { clean.isBlank() } ?: "",

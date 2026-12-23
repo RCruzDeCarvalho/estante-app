@@ -155,6 +155,7 @@ object Narrator {
 
     /** startText: o início do primeiro parágrafo visível no ecrã; se vier, começa-se aí. */
     fun start(c: Context, b: Book, f: EFile, chs: List<Chapter>, chapter: Int, frac: Float, readerId: String, startText: String? = null) {
+        AudioPlayer.stop()     // um som de cada vez
         val prefs = Prefs(c)
         reader = readerId
         chapters = chs

@@ -4,18 +4,45 @@ import java.text.Normalizer
 
 /**
  * Arruma os livros por categorias e dá-lhes algumas hashtags.
- * Primeiro olha para o autor (muito fiável), depois para palavras do título,
+ * Se o livro está numa pasta da Books, a categoria é a pasta. Senão, olha para o autor (muito fiável), depois para palavras do título,
  * das estantes do Goodreads e, se houver, das categorias e da descrição do Google Books.
  * O que o Ricardo ou a Leonor mudarem à mão nunca é desfeito.
  */
 object Classify {
+    private const val REFERENCE = "Referência e guias práticos"
+
+    /** Até à 4.3 esta categoria chamava-se só "Referência". */
+    fun canon(category: String) = if (category == "Referência") REFERENCE else category
+
+    private val number = Regex("^\\s*\\d+\\s*[.)_-]\\s*")
+    private val notCategories = setOf("arquivo", "convertidos pela estante", "so neste telemovel")
+
+    /** Pasta de topo numerada, como "08. Poesia e teatro". */
+    fun isNumbered(folder: String) = number.containsMatchIn(folder)
+
+    /**
+     * A categoria dada pela pasta de topo dentro da Books: "04. Policial e thriller/Agatha Christie" → "Policial e thriller".
+     * O número só ordena as pastas. null = na raiz, ou numa pasta que não é categoria (Arquivo, _Para apagar, Audiobooks).
+     */
+    fun folderCategory(path: String): String? {
+        val top = path.substringBefore('/').trim()
+        val name = top.replace(number, "").trim()
+        if (name.isBlank() || top.startsWith("_") || name.startsWith("_") || fold(name) in notCategories || Audiobooks.isShelf(name)) return null
+        return categories.firstOrNull { fold(it) == fold(name) } ?: canon(name)
+    }
+
+    fun folderCategory(b: Book): String? = b.files.firstNotNullOfOrNull { f ->
+        // Num audiolivro na raiz da Books, a pasta é o próprio livro
+        if (f.isAudio && !isNumbered(f.path) && '/' !in Audiobooks.home(f.path)) null else folderCategory(f.path)
+    }
+
     val categories = listOf(
         "Ficção literária", "Clássicos", "Romance histórico", "Fantasia", "Ficção científica",
         "Policial e thriller", "Terror e suspense", "Banda desenhada", "Poesia e teatro", "Mitologia",
         "Infantojuvenil", "Neurodiversidade", "Psicologia e mente", "Desenvolvimento pessoal",
         "Parentalidade e família", "Religião e espiritualidade", "História", "Biografia e memórias",
         "Ciência e natureza", "Filosofia", "Sociedade e política", "Sobrevivência e preparação",
-        "Culinária", "Humor", "Arte e viagens", "Referência", "Outros"
+        "Culinária", "Humor", "Arte e viagens", REFERENCE, "Outros"
     )
 
     /** As da app, mais as nossas (também as que vieram do outro telemóvel), com Outros no fim. */
@@ -141,7 +168,7 @@ object Classify {
         "philosophy|filosofia|etica|ethics" to "Filosofia",
         "political|politica|society|sociedade|manifesto|technolog" to "Sociedade e política",
         "juvenile|young adult|infantil|kids|para criancas" to "Infantojuvenil",
-        "dictionary|dicionario|manual|handbook|guia de campo|encyclopedia|enciclopedia|protocol" to "Referência",
+        "dictionary|dicionario|manual|handbook|guia de campo|encyclopedia|enciclopedia|protocol" to REFERENCE,
         "humor|humour|comedy|comedia" to "Humor",
         "fiction|ficcao|romance|novel|contos|stories" to "Ficção literária"
     ).map { (re, c) -> Regex(re) to c }
@@ -196,7 +223,7 @@ object Classify {
         val tokens = fold(b.author).split(Regex("[^a-z'-]+")).filter { it.length > 2 }
         val authorHit = byAuthor.entries.firstOrNull { (k, _) -> k.contains(' ') && (authorF.contains(k) || fold(b.title).contains(k)) }?.value
             ?: byAuthor[surname] ?: tokens.asReversed().firstNotNullOfOrNull { byAuthor[it] }
-        val cat = when {
+        val cat = folderCategory(b) ?: when {
             ruleHit != null && ruleHit in strong -> ruleHit
             authorHit != null -> authorHit
             ruleHit != null -> ruleHit
@@ -223,7 +250,7 @@ object Classify {
             else {
                 val r = classify(b)
                 if (r.category == b.category) b
-                else { n++; b.copy(category = r.category, tags = (b.tags + r.tags).distinct()) }
+                else { n++; b.copy(category = r.category, tags = if (b.tagsManual) b.tags else (b.tags + r.tags).distinct()) }
             }
         }
         if (n > 0) Library.replaceAll(out)

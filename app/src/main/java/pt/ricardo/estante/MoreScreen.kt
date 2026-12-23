@@ -229,7 +229,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
         SectionTitle("Categorias e etiquetas")
         val others = books.count { it.category == "Outros" && !it.catManual }
         Text(
-            "Os livros são arrumados sozinhos pelo autor e pelo título. Os que mudares à mão ficam como os deixaste." +
+            "A categoria de um livro digital é a pasta em que está dentro da Books (o número da pasta não conta). Os outros são arrumados sozinhos pelo autor e pelo título. Os que mudares à mão ficam como os deixaste." +
                 if (others > 0) " Há $others em Outros. Posso procurá-los no Google Books para os arrumar melhor." else "",
             style = MaterialTheme.typography.bodyMedium
         )
@@ -246,7 +246,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
             TextButton(onClick = {
                 scope.launch {
                     withContext(Dispatchers.Default) {
-                        synchronized(Library) { Library.replaceAll(Library.all.value.map { if (it.catManual) it else it.copy(category = "", tags = emptyList()) }) }
+                        synchronized(Library) { Library.replaceAll(Library.all.value.map { if (it.catManual) it else it.copy(category = "", tags = if (it.tagsManual) it.tags else emptyList()) }) }
                         Classify.classifyMissing()
                     }
                     toast("Arrumação refeita")
@@ -527,7 +527,7 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
                     val res = Drive.merge(files, me)
                     prefs.lastDriveScan = System.currentTimeMillis()
                     showSteps = false
-                    toast("${res.files} ficheiros. ${res.added} livros novos, ${res.joined} juntos a livros que já tinhas, ${res.renamed} nomes actualizados.")
+                    toast("${res.files} ficheiros. ${res.added} livros novos, ${res.joined} juntos a livros que já tinhas, ${res.renamed} nomes e ${res.moved} categorias actualizados.")
                     onDone()
                     Sync.run(ctx)
                 } catch (e: Exception) {

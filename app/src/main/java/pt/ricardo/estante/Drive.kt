@@ -317,7 +317,8 @@ function out(o) {
     }
 
     // ---------- Sincronização pelo Drive ----------
-    // Um ficheiro "Estante - sincronizacao.json" na raiz do Drive, criado pela app.
+    // Um ficheiro "Estante - sincronizacao.json" em Apps/Estante-app, criado pela app.
+    // É procurado pelo nome e guardado pelo id, por isso pode mudar de sítio.
     // Os dois telemóveis usam o mesmo script (a mesma conta), por isso vêem o mesmo ficheiro.
     private const val SYNC_NAME = "Estante - sincronizacao.json"
 
@@ -346,6 +347,23 @@ function out(o) {
         c.inputStream.bufferedReader().readText()
     }
 
+    /** Cria o ficheiro de sincronização dentro de [parent] ou na raiz. A resposta fica por ler. */
+    private fun createSync(t: String, bytes: ByteArray, parent: String?): HttpURLConnection {
+        val boundary = "estante" + System.currentTimeMillis()
+        val meta = JSONObject().put("name", SYNC_NAME).put("mimeType", "application/json")
+        if (parent != null) meta.put("parents", org.json.JSONArray().put(parent))
+        return (URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 20_000; readTimeout = 60_000
+            setRequestProperty("Authorization", "Bearer $t"); setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+        }.also { conn ->
+            conn.outputStream.use { o ->
+                o.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: application/json\r\n\r\n".toByteArray())
+                o.write(bytes)
+                o.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+        }
+    }
+
     /** Grava o ficheiro de sincronização (cria-o da primeira vez). Só mexe neste ficheiro. */
     suspend fun syncWrite(prefs: Prefs, text: String) = withContext(Dispatchers.IO) {
         val t = token(prefs)
@@ -358,18 +376,9 @@ function out(o) {
                 setRequestProperty("Authorization", "Bearer $t"); setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }.also { conn -> conn.outputStream.use { it.write(bytes) } }
         } else {
-            val boundary = "estante" + System.currentTimeMillis()
-            val meta = JSONObject().put("name", SYNC_NAME).put("mimeType", "application/json").toString()
-            (URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"; doOutput = true; connectTimeout = 20_000; readTimeout = 60_000
-                setRequestProperty("Authorization", "Bearer $t"); setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
-            }.also { conn ->
-                conn.outputStream.use { o ->
-                    o.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: application/json\r\n\r\n".toByteArray())
-                    o.write(bytes)
-                    o.write("\r\n--$boundary--\r\n".toByteArray())
-                }
-            }
+            val home = findFolder(t, APP_FOLDER)
+            val first = createSync(t, bytes, home)
+            if (home != null && first.responseCode in listOf(403, 404)) createSync(t, bytes, null) else first
         }
         if (c.responseCode == 401) token = null
         if (c.responseCode == 404) prefs.syncDriveId = ""

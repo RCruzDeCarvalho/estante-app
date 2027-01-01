@@ -1,11 +1,5 @@
 package pt.ricardo.estante
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,8 +32,6 @@ import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,12 +45,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -78,9 +68,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -93,7 +81,6 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
     val toast = LocalToast.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val reduced = rememberReducedMotion()
     val s = b.state(r.me)
     val o = b.state(r.other)
 
@@ -106,36 +93,21 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
     var dropQuote by remember { mutableStateOf<Quote?>(null) }
     var fetching by remember { mutableStateOf<Float?>(null) }
     var datePick by remember { mutableStateOf<String?>(null) }   // "started" ou "finished"
-    var celebrate by remember { mutableStateOf<String?>(null) }
 
     fun setStatus(st: String) {
-        val wasRead = s.status == St.READ
-        Library.updateState(b.id, r.me) { cur ->
-            when (st) {
-                St.READING -> cur.copy(status = st, started = cur.started.ifBlank { today() })
-                St.READ -> cur.copy(
-                    status = st, finished = if (wasRead) cur.finished else today(),
-                    started = cur.started, page = if (b.pages > 0) b.pages else cur.page,
-                    readCount = if (wasRead) cur.readCount else cur.readCount + 1
-                )
+        if (st == St.READ) {
+            val msg = Finish.mark(ctx, b.id, r.me)
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            Finish.ask.value = Finish.Ask(b.id, msg)
+        } else Library.updateState(b.id, r.me) { cur ->
+            when {
+                // Uma releitura começa do princípio. A nota, a opinião e a data anterior ficam
+                st == St.READING && cur.status == St.READ -> cur.copy(status = st, page = 0, pct = 0)
+                st == St.READING -> cur.copy(status = st, started = cur.started.ifBlank { today() })
                 else -> cur.copy(status = st)
             }
         }
-        if (st == St.READ && !wasRead) {
-            if (b.files.isNotEmpty() && Prefs(ctx).removeWhenRead) scope.launch {
-                AudioPlayer.stopIf(b.id)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Shelf.remove(ctx, b) }
-            }
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            val year = LocalDate.now().year
-            val n = Insights.year(Library.all.value, r.me, year).books
-            val goal = Prefs(ctx).goal(r.me, year)
-            celebrate = when {
-                goal > 0 && n >= goal && n - 1 < goal -> "Meta de $year cumprida! $n livros."
-                goal > 0 -> "Mais um! Vais em $n de $goal em $year."
-                else -> "Mais um! É o ${n}.º de $year."
-            }
-        }
+        Sync.soon(ctx)
     }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -186,24 +158,6 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = celebrate != null,
-                    enter = if (reduced) fadeIn(tween(0)) else fadeIn(tween(250)) + scaleIn(tween(350, easing = Ease.Enter), initialScale = 0.92f) + slideInVertically(tween(350, easing = Ease.Enter)) { -it / 6 },
-                    exit = fadeOut(tween(150))
-                ) {
-                    LaunchedEffect(celebrate) { delay(4500); celebrate = null }
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-                    ) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("❦", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.secondary)
-                            Spacer(Modifier.width(12.dp))
-                            Text(celebrate ?: "", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
-                    }
-                }
-
                 SynopsisBlock(b)
                 AdaptationsBlock(b)
 
@@ -221,7 +175,7 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                 }
                 if (s.status == St.READ || s.status == St.DROPPED || s.rating > 0) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                        Stars(s.rating, 28.dp) { v -> Library.updateState(b.id, r.me) { it.copy(rating = v) } }
+                        Stars(s.rating, 28.dp) { v -> Library.updateState(b.id, r.me) { it.copy(rating = v) }; Sync.soon(ctx) }
                     }
                 }
                 if (s.status == St.READING) ProgressBlock(b, s)
@@ -241,7 +195,7 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                     DebouncedField(
                         initial = s.review, label = "O que achei", minLines = 2,
                         modifier = Modifier.padding(top = 12.dp)
-                    ) { t -> Library.updateState(b.id, r.me) { it.copy(review = t) } }
+                    ) { t -> Library.updateState(b.id, r.me) { it.copy(review = t) }; Sync.soon(ctx) }
                 }
 
                 // O outro leitor
@@ -258,7 +212,7 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
                             }
                             if (o.finished.isNotBlank() && o.status == St.READ) Text("Acabou em ${ptDate(o.finished)}",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (o.status == St.READING && b.pages > 0 && o.page > 0) Text("Vai na página ${o.page} de ${b.pages}",
+                            if (o.status == St.READING && (o.page > 0 || o.pct > 0)) Text(Progress.label(b.pages, o),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (o.review.isNotBlank()) Text("“${o.review}”", style = MaterialTheme.typography.bodyMedium,
                                 fontStyle = FontStyle.Italic, modifier = Modifier.padding(top = 6.dp))
@@ -338,21 +292,11 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
     // ---------- Diálogos ----------
 
     datePick?.let { which ->
-        val initial = parseDay(if (which == "started") s.started else s.finished) ?: LocalDate.now()
-        val st = rememberDatePickerState(initialSelectedDateMillis = initial.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
-        DatePickerDialog(
-            onDismissRequest = { datePick = null },
-            confirmButton = {
-                TextButton(onClick = {
-                    st.selectedDateMillis?.let { ms ->
-                        val d = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()
-                        Library.updateState(b.id, r.me) { if (which == "started") it.copy(started = d) else it.copy(finished = d) }
-                    }
-                    datePick = null
-                }) { Text("Guardar") }
-            },
-            dismissButton = { TextButton(onClick = { datePick = null }) { Text("Cancelar") } }
-        ) { DatePicker(st) }
+        DayPicker(if (which == "started") s.started else s.finished, onDismiss = { datePick = null }) { d ->
+            Library.updateState(b.id, r.me) { if (which == "started") it.copy(started = d) else it.copy(finished = d) }
+            Sync.soon(ctx)
+            datePick = null
+        }
     }
 
     if (lending) {
@@ -457,22 +401,19 @@ fun BookScreen(id: String, onClose: () -> Unit, onRead: (EFile) -> Unit) {
 
 @Composable
 private fun ProgressBlock(b: Book, s: RState) {
-    val r = LocalReaders.current
-    var page by remember(b.id) { mutableStateOf(s.page.toFloat()) }
-    Column(Modifier.padding(top = 12.dp)) {
-        if (b.pages > 0) {
-            val pct = (page / b.pages * 100).toInt()
-            Text("Página ${page.toInt()} de ${b.pages} · $pct%", style = MaterialTheme.typography.bodyMedium)
-            Slider(
-                value = page.coerceIn(0f, b.pages.toFloat()), onValueChange = { page = it },
-                onValueChangeFinished = { Library.updateState(b.id, r.me) { it.copy(page = page.toInt()) } },
-                valueRange = 0f..b.pages.toFloat()
+    var editing by remember(b.id) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(Progress.label(b.pages, s), style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { Progress.percent(b.pages, s) / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(6.dp),
+                color = MaterialTheme.colorScheme.secondary, trackColor = MaterialTheme.colorScheme.surfaceVariant, drawStopIndicator = {}
             )
-        } else {
-            Text("Sem número de páginas. Acrescenta-o em Editar dados para seguires o progresso.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Spacer(Modifier.width(12.dp))
+        OutlinedButton(onClick = { editing = true }) { Text("Actualizar") }
     }
+    if (editing) ProgressDialog(b) { editing = false }
 }
 
 /** Campo de texto que guarda sozinho, meio segundo depois de se parar de escrever. */
@@ -481,12 +422,17 @@ fun DebouncedField(
     initial: String, label: String, modifier: Modifier = Modifier,
     singleLine: Boolean = false, minLines: Int = 1, onSave: (String) -> Unit
 ) {
-    var t by remember(initial.isEmpty()) { mutableStateOf(initial) }
+    var t by remember { mutableStateOf(initial) }
     var dirty by remember { mutableStateOf(false) }
+    val save by androidx.compose.runtime.rememberUpdatedState(onSave)
+    // O texto mudou noutro sítio (na janela de fim de leitura ou no outro telemóvel)
+    LaunchedEffect(initial) { if (!dirty && t.trim() != initial) t = initial }
+    // Fechar a ficha logo a seguir a escrever não pode perder o que se escreveu
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (dirty) save(t.trim()) } }
     LaunchedEffect(t, dirty) {
         if (!dirty) return@LaunchedEffect
         delay(600)
-        onSave(t.trim()); dirty = false
+        save(t.trim()); dirty = false
     }
     OutlinedTextField(
         value = t, onValueChange = { t = it; dirty = true }, label = { Text(label) },

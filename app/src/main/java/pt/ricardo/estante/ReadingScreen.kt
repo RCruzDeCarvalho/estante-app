@@ -19,18 +19,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Casino
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -91,24 +86,23 @@ fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit, onRead: (String, 
                         Text(b.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(b.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         Spacer(Modifier.height(8.dp))
-                        if (b.pages > 0 || s.pct > 0) {
-                            val f = if (s.pct > 0) s.pct / 100f else (s.page.toFloat() / b.pages).coerceIn(0f, 1f)
-                            LinearProgressIndicator(
-                                progress = { f }, modifier = Modifier.fillMaxWidth().height(6.dp),
-                                color = MaterialTheme.colorScheme.secondary, trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                drawStopIndicator = {}
-                            )
-                            val since = parseDay(s.started)?.let { ChronoUnit.DAYS.between(it, LocalDate.now()) }
-                            Text(
-                                (if (s.pct > 0) "${s.pct}%" else "p. ${s.page} de ${b.pages}") + (since?.let { if (it > 0) " · há $it dias" else " · desde hoje" } ?: ""),
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
+                        LinearProgressIndicator(
+                            progress = { Progress.percent(b.pages, s) / 100f }, modifier = Modifier.fillMaxWidth().height(6.dp),
+                            color = MaterialTheme.colorScheme.secondary, trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            drawStopIndicator = {}
+                        )
+                        val since = parseDay(s.started)?.let { ChronoUnit.DAYS.between(it, LocalDate.now()) }
+                        Text(
+                            Progress.label(b.pages, s) + (since?.let { if (it > 0) " · há $it dias" else " · desde hoje" } ?: ""),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
                     }
                     val ef = Shelf.best(b)?.takeIf { it.isAudio || (Shelf.canRead(it) && Shelf.has(ctx, it)) }
-                    if (ef != null) TextButton(onClick = { onRead(b.id, ef) }) { Text(if (ef.isAudio) "Ouvir" else "Ler") }
-                    else TextButton(onClick = { pageFor = b }) { Text("Página") }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (ef != null) TextButton(onClick = { onRead(b.id, ef) }) { Text(if (ef.isAudio) "Ouvir" else "Ler") }
+                        TextButton(onClick = { pageFor = b }) { Text("Actualizar") }
+                    }
                 }
             }
         }
@@ -151,7 +145,7 @@ fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit, onRead: (String, 
                                     FilledTonalButton(
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            Library.updateState(p.book.id, r.me) { it.copy(status = St.READING, started = today(), page = 0) }
+                                            Library.updateState(p.book.id, r.me) { it.copy(status = St.READING, started = today(), page = 0, pct = 0) }
                                             toast("Boa leitura!")
                                         },
                                         modifier = Modifier.padding(top = 8.dp)
@@ -168,27 +162,5 @@ fun ReadingScreen(books: List<Book>, onOpen: (String) -> Unit, onRead: (String, 
         }
     }
 
-    pageFor?.let { b ->
-        var v by remember { mutableStateOf(b.state(r.me).page.takeIf { it > 0 }?.toString() ?: "") }
-        AlertDialog(
-            onDismissRequest = { pageFor = null },
-            title = { Text("Em que página vais?") },
-            text = {
-                OutlinedTextField(
-                    v, { v = it.filter(Char::isDigit) }, singleLine = true, shape = RoundedCornerShape(12.dp),
-                    suffix = { if (b.pages > 0) Text("de ${b.pages}") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val p = v.toIntOrNull() ?: 0
-                    Library.updateState(b.id, r.me) { it.copy(page = p) }
-                    if (b.pages > 0 && p >= b.pages) toast("Chegaste ao fim! Marca-o como lido na ficha.")
-                    pageFor = null
-                }) { Text("Guardar") }
-            },
-            dismissButton = { TextButton(onClick = { pageFor = null }) { Text("Cancelar") } }
-        )
-    }
+    pageFor?.let { b -> ProgressDialog(b) { pageFor = null } }
 }

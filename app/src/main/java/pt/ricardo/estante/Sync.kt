@@ -3,7 +3,13 @@ package pt.ricardo.estante
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -38,12 +44,30 @@ object Sync {
     fun useDrive(c: Context) { Prefs(c).syncUri = DRIVE; Prefs(c).syncError = null }
 
     private val lock = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var waiting: Job? = null
+
+    /**
+     * Sincroniza daqui a pouco, sem depender do ecrã que está aberto. Várias mudanças seguidas dão uma só
+     * sincronização. Só se cancela a espera: uma sincronização começada vai até ao fim.
+     */
+    @Synchronized
+    fun soon(c: Context, wait: Long = 4000) {
+        val app = c.applicationContext
+        waiting?.cancel()
+        waiting = scope.launch {
+            delay(wait)
+            withContext(NonCancellable) { run(app) }
+        }
+    }
 
     /** Uma de cada vez: duas ao mesmo tempo podiam escrever no Drive uma lista já ultrapassada. */
     suspend fun run(c: Context): Out = lock.withLock { runLocked(c) }
 
     private suspend fun runLocked(c: Context): Out = withContext(Dispatchers.IO) {
         val prefs = Prefs(c)
+        // Com o script ligado, a cópia no Drive não precisa de mais nada (numa instalação nova, é ela que traz tudo de volta)
+        if (prefs.syncUri == null && prefs.scriptUrl.startsWith("https://")) prefs.syncUri = DRIVE
         val raw = prefs.syncUri ?: return@withContext Out.NoFile
         val viaDrive = raw == DRIVE
         val uri = if (viaDrive) null else Uri.parse(raw)
@@ -52,11 +76,13 @@ object Sync {
                 else c.contentResolver.openInputStream(uri!!)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
             val remote = if (text.isBlank()) emptyList() else Json.parseLibrary(text)
                 ?: return@withContext Out.Fail("O ficheiro escolhido não é uma cópia da Estante.").also { prefs.syncError = (it as Out.Fail).why }
+            prefs.adoptShared(Json.parseShared(text))
             val merged = synchronized(Library) {
                 mergeLibraries(Library.all.value, remote).also { Library.replaceAll(it) }
             }
-            if (viaDrive) Drive.syncWrite(prefs, Json.library(merged))
-            else c.contentResolver.openOutputStream(uri!!, "wt")!!.use { it.write(Json.library(merged).toByteArray()) }
+            val out = Json.library(merged, prefs.shared())
+            if (viaDrive) Drive.syncWrite(prefs, out)
+            else c.contentResolver.openOutputStream(uri!!, "wt")!!.use { it.write(out.toByteArray()) }
             prefs.lastSync = System.currentTimeMillis()
             prefs.syncError = null
             Out.Ok(merged.count { !it.deleted })

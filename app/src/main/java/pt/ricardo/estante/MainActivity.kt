@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        lifecycleScope.launch { Sync.run(applicationContext) }
+        Sync.soon(applicationContext, 0)   // fora do ecrã: sair da app não pode interromper a gravação
     }
 }
 
@@ -255,6 +255,8 @@ fun App() {
                 else if (f.isAudio) AudioScreen(bid, onClose = { reading = null })
                 else androidx.compose.runtime.key(key) { ReaderScreen(bid, f, onClose = { reading = null }) }
             }
+
+            FinishDialog()
 
             if (adding) AddBookSheet(
                 onDismiss = { adding = false },

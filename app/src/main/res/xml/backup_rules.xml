@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 e anteriores. Só o essencial: com as capas, a cópia passava dos 25 MB e o Android não a fazia. -->
+<full-backup-content>
+    <include domain="sharedpref" path="definicoes.xml" />
+    <include domain="file" path="estante.json" />
+</full-backup-content>

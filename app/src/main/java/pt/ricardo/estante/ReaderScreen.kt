@@ -652,13 +652,14 @@ private fun WebReader(b: Book, file: EFile, onClose: () -> Unit) {
                     if (atEnd) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
                         Text("Chegaste ao fim.", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         Button(onClick = {
-                            Library.updateState(b.id, r.me) { it.copy(status = St.READ, finished = today(), readCount = it.readCount + 1, pct = 100) }
+                            Library.updateState(b.id, r.me) { Progress.finish(it, b.pages, today()) }
                             if (prefs.removeWhenRead) scope.launch {
                                 delay(300)
                                 withContext(Dispatchers.IO) { Library.get(b.id)?.let { Shelf.remove(ctx, it) } }
                             }
                             toast(if (prefs.removeWhenRead) "Marcado como lido. A cópia saiu do telemóvel." else "Marcado como lido")
                             onClose()
+                            Finish.ask.value = Finish.Ask(b.id)
                         }) { Text("Marcar como lido") }
                     }
                     if (speaking) narr?.let { n ->

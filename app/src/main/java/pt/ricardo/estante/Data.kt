@@ -201,11 +201,29 @@ object Json {
         )
     }
 
-    fun library(books: List<Book>): String {
+    /** settings: o que se guarda das definições (ver Prefs.shared). */
+    fun library(books: List<Book>, settings: JSONObject? = null): String {
         val a = JSONArray()
         books.forEach { a.put(book(it)) }
         return JSONObject().put("app", "estante").put("version", 1)
-            .put("saved", System.currentTimeMillis()).put("books", a).toString()
+            .put("saved", System.currentTimeMillis()).put("books", a)
+            .apply { if (settings != null) put("settings", settings) }.toString()
+    }
+
+    fun parseShared(text: String): JSONObject = try {
+        JSONObject(text).optJSONObject("settings") ?: JSONObject()
+    } catch (_: Exception) { JSONObject() }
+
+    /** As definições do ficheiro que ganham às deste telemóvel: as que aqui faltam e as mudadas mais tarde. */
+    fun newerShared(mine: JSONObject, other: JSONObject): Map<String, Pair<Any, Long>> {
+        val out = LinkedHashMap<String, Pair<Any, Long>>()
+        other.keys().forEach { k ->
+            val o = other.optJSONObject(k) ?: return@forEach
+            val v = o.opt("v") ?: return@forEach
+            val m = mine.optJSONObject(k)
+            if (m == null || o.optLong("t") > m.optLong("t")) out[k] = v to o.optLong("t")
+        }
+        return out
     }
 
     fun parseLibrary(text: String): List<Book>? = try {
@@ -286,12 +304,33 @@ class Prefs(c: Context) {
     fun readerName(id: String): String =
         p.getString("name_$id", null) ?: if (id == "leonor") "Leonor" else "Ricardo"
 
-    fun setReaderName(id: String, name: String) { p.edit().putString("name_$id", name).apply() }
+    fun setReaderName(id: String, name: String) { p.edit().putString("name_$id", name).putLong("at_name_$id", System.currentTimeMillis()).apply() }
 
     val otherReader get() = if (reader == "ricardo") "leonor" else "ricardo"
 
     fun goal(reader: String, year: Int) = p.getInt("goal_${reader}_$year", 0)
-    fun setGoal(reader: String, year: Int, n: Int) { p.edit().putInt("goal_${reader}_$year", n).apply() }
+    fun setGoal(reader: String, year: Int, n: Int) { p.edit().putInt("goal_${reader}_$year", n).putLong("at_goal_${reader}_$year", System.currentTimeMillis()).apply() }
+
+    private fun isShared(k: String) = k.startsWith("goal_") || k.startsWith("name_") || k == "custom_categories"
+
+    /** Metas, nomes e categorias criadas por nós: vão com os livros na cópia do Drive. Chaves e endereços não. */
+    fun shared(): JSONObject {
+        val o = JSONObject()
+        p.all.forEach { (k, v) -> if (v != null && isShared(k)) o.put(k, JSONObject().put("v", v).put("t", p.getLong("at_$k", 0L))) }
+        return o
+    }
+
+    fun adoptShared(other: JSONObject) {
+        val e = p.edit()
+        Json.newerShared(shared(), other).forEach { (k, vt) ->
+            val (v, t) = vt
+            val good = isShared(k) && if (k.startsWith("goal_")) v is Int else v is String
+            if (!good) return@forEach
+            if (v is Int) e.putInt(k, v) else e.putString(k, v as String)
+            e.putLong("at_$k", t)
+        }
+        e.apply()
+    }
 
     /** Estante do Goodreads que quer dizer "tenho este livro em casa". */
     var ownedShelf: String
@@ -334,7 +373,7 @@ class Prefs(c: Context) {
     /** Categorias criadas por nós, além das da app. */
     var customCategories: List<String>
         get() = p.getString("custom_categories", "")!!.split('\n').filter { it.isNotBlank() }
-        set(v) { p.edit().putString("custom_categories", v.distinct().joinToString("\n")).apply() }
+        set(v) { p.edit().putString("custom_categories", v.distinct().joinToString("\n")).putLong("at_custom_categories", System.currentTimeMillis()).apply() }
 
     /** Língua da voz escolhida à mão para um livro ("" = automática). */
     fun ttsLang(bookId: String) = p.getString("tts_lang_$bookId", "")!!

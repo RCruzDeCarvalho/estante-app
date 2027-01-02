@@ -151,7 +151,7 @@ fun MoreScreen(books: List<Book>, prefs: Prefs, onOpen: (String) -> Unit, onRead
                     val scriptOk = prefs.scriptUrl.startsWith("https://")
                     Text(
                         when {
-                            viaDrive -> "Sincroniza pelo teu Google Drive, no ficheiro Estante - sincronizacao.json, ao abrir e ao sair da app. No telemóvel de ${r.otherName} basta pôr o mesmo URL e a mesma chave do script."
+                            viaDrive -> "Sincroniza pelo teu Google Drive, no ficheiro Estante - sincronizacao.json, ao abrir, ao sair da app e sempre que actualizas uma leitura. Leva os livros, o progresso, as datas, as notas, as opiniões, as citações e as metas. No telemóvel de ${r.otherName} basta pôr o mesmo URL e a mesma chave do script."
                             linked -> "Ligado a um ficheiro escolhido no telemóvel. Sincroniza sozinho ao abrir e ao sair da app."
                             else -> "Os dois telemóveis ficam iguais através de um ficheiro no teu Google Drive, que também serve de cópia de segurança."
                         },
@@ -466,7 +466,8 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
                 "2. Copia o script e cola-o no lugar do código que lá está.",
                 "3. Em Definições do projecto, activa \"Mostrar o ficheiro de manifesto appsscript.json\". Abre esse ficheiro e cola o manifesto. É ele que limita o script a só leitura.",
                 "4. Escolhe a função autorizar, carrega em Executar e aceita.",
-                "5. Implementar › Nova implementação › Aplicação Web. Executar como tu, acesso a qualquer pessoa. Copia o URL e cola-o aqui em baixo."
+                "5. Implementar › Nova implementação › Aplicação Web. Executar como tu, acesso a qualquer pessoa. Copia o URL e cola-o aqui em baixo.",
+                "Se reinstalaste a app, o script já existe: está no teu Drive, em Apps/Estante-app. O URL está em Implementar › Gerir implementações e a chave é o que está entre plicas na linha TOKEN. Põe os dois aqui em baixo e volta tudo."
             ).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(Drive.script(prefs))); toast("Script copiado") }) { Text("Copiar script") }
@@ -499,6 +500,15 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
             Button(enabled = key.isNotBlank(), onClick = {
                 prefs.scriptUrl = url; prefs.scriptKey = key; prefs.driveFolder = folder
                 editing = false; toast("Ligação guardada")
+                // Numa instalação nova, traz logo do Drive os livros, as leituras, as notas e as opiniões
+                if (url.startsWith("https://")) scope.launch {
+                    when (val out = Sync.run(ctx)) {
+                        is Sync.Out.Ok -> toast("Ligado. ${out.books} livros sincronizados.")
+                        is Sync.Out.Fail -> toast(out.why)
+                        Sync.Out.NoFile -> {}
+                    }
+                    onDone()
+                }
             }) { Text("Guardar") }
             OutlinedButton(onClick = {
                 url = prefs.scriptUrl; key = prefs.scriptKey; folder = prefs.driveFolder; editing = false
@@ -523,6 +533,9 @@ private fun DriveBlock(prefs: Prefs, onDone: () -> Unit) {
             scanning = true
             scope.launch {
                 try {
+                    // Primeiro a cópia do Drive: juntar os ficheiros a uma estante vazia passava por cima das leituras lá guardadas
+                    val sync = Sync.run(ctx)
+                    if (sync is Sync.Out.Fail && prefs.lastSync == 0L) throw IllegalStateException(sync.why)
                     val files = Drive.list(prefs)
                     val res = Drive.merge(files, me)
                     prefs.lastDriveScan = System.currentTimeMillis()
